@@ -171,6 +171,7 @@ export function DxfImportPanel({ onImported }: Props) {
               setFile(event.target.files?.[0] ?? null);
               setInspection(null);
               setError("");
+              setImportWarnings([]);
             }}
           />
         </label>
@@ -230,7 +231,7 @@ export function DxfImportPanel({ onImported }: Props) {
             {busy ? "Importing…" : imported ? "Imported · inspect another drawing" : "Import and check plan"}
           </button>
           <p className="dxf-expiry">This inspected upload expires {new Date(inspection.expires_at).toLocaleTimeString()} if you do not import it.</p>
-          {inspection.warnings.length > 0 && <ul className="dxf-warnings">{inspection.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
+          {!imported && inspection.warnings.length > 0 && <ul className="dxf-warnings">{inspection.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
           {importWarnings.length > 0 && <ul className="dxf-warnings" aria-label="Import warnings">{importWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
         </div>
       )}
