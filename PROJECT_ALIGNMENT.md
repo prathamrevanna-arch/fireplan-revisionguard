@@ -66,7 +66,7 @@ Here is the **complete, locked agreement and execution plan** formatted so you c
 >
 > **Locked API Endpoints (`/api/v1`):**
 >
-> * Joint: `POST /projects`, `GET /projects/{id}`
+> * Joint: `POST /projects`, `GET /projects/{id}` returns `layout_a_version_id` and `layout_b_version_id` (nullable when not uploaded).
 >
 > * Dev A: `POST /projects/{id}/layouts` (body: `{ "layout": LayoutDocument }`), `POST /projects/{id}/layouts/dxf/inspect`, `POST /projects/{id}/layouts/dxf/import`, `POST /projects/{id}/compare`, `POST /projects/{id}/check`, `GET /projects/{id}/findings`
 >
@@ -117,3 +117,4 @@ Here is the **complete, locked agreement and execution plan** formatted so you c
    * Replace the mocked `run_all_rules` import in `verifier.py` with Dev A's `backend/app/engine/rules.py`.
 
    * Run `eval/run_benchmark.py` across Approaches A, B, and C on `C01`–`C08+` (including Dev A's DXF fixtures) to generate your final evaluation metrics.
+
