@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -10,6 +11,7 @@ ElementType = Literal[
     "wall", "room", "corridor", "door", "furniture", "equipment", "exit", "exit_route"
 ]
 VersionLabel = Literal["A", "B", "WORKING_COPY"]
+RuleFindingStatus = Literal["PASS", "FAIL", "INDETERMINATE", "NOT_APPLICABLE"]
 
 
 class GeometrySpec(BaseModel):
@@ -113,6 +115,24 @@ class RuleConfig(BaseModel):
     min_corridor_clearance_m: float = Field(default=1.2, gt=0)
     min_door_width_m: float = Field(default=0.85, gt=0)
     exit_route_buffer_m: float = Field(default=0.0, ge=0)
+
+
+class RuleFinding(BaseModel):
+    """One deterministic rule result attached to a specific layout version."""
+
+    model_config = ConfigDict(extra="forbid")
+    finding_id: UUID
+    finding_key: str = Field(min_length=1)
+    rule_id: str = Field(min_length=1)
+    status: RuleFindingStatus
+    severity: str = Field(min_length=1)
+    affected_elements: list[str]
+    measured_value: float | None = None
+    required_value: float | None = None
+    unit: Literal["m"] = "m"
+    pinch_point: Point2D | None = None
+    explanation: str = Field(min_length=1)
+    layout_version_id: str = Field(min_length=1)
 
 
 class LayoutDocument(BaseModel):
