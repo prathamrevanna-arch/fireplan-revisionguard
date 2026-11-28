@@ -1,0 +1,22 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from backend.app.db import init_db
+from backend.app.routers.projects import router as projects_router
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="FirePlan RevisionGuard API", version="0.1.0", lifespan=lifespan)
+app.include_router(projects_router, prefix="/api/v1")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
