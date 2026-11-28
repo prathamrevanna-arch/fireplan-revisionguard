@@ -1,0 +1,300 @@
+from pathlib import Path
+
+from backend.app.engine.applier import apply_proposal
+from backend.app.engine.geometry import to_shapely
+from backend.app.engine.verifier import evaluate_verification, verify_proposal
+from backend.app.models.findings import RuleFinding
+from backend.app.models.layout import LayoutDocument, RuleConfig
+from backend.tests.mocks import run_all_rules
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "fixtures" / "layouts"
+
+
+def _load_c03_vb() -> LayoutDocument:
+    return LayoutDocument.model_validate_json(
+        (FIXTURES / "c03_vB.json").read_text(encoding="utf-8-sig")
+    )
+
+
+def _finding(
+    key: str,
+    rule_id: str,
+    status: str,
+    measured_value: float | None = None,
+) -> RuleFinding:
+    return RuleFinding(
+        finding_id=f"id-{key}-{status}",
+        finding_key=key,
+        rule_id=rule_id,
+        status=status,
+        measured_value=measured_value,
+        layout_version_id="v1",
+    )
+
+
+# --- Applier tests ---
+
+
+def test_applier_deep_copy_immutability_and_working_copy_metadata():
+    layout = _load_c03_vb()
+    original_json = layout.model_dump_json()
+
+    result = apply_proposal(
+        layout,
+        {"action": "move_element", "element_id": "FURN-012", "dx": 3.0, "dy": 0.0},
+    )
+
+    assert result.valid is True
+    assert result.working_copy is not None
+    assert result.working_copy is not layout
+    assert result.working_copy.version_label == "WORKING_COPY"
+    assert result.working_copy.layout_version_id != layout.layout_version_id
+    assert layout.model_dump_json() == original_json
+
+
+def test_applier_rotate_element_ccw_around_centroid():
+    layout = _load_c03_vb()
+    before_geom = to_shapely(
+        next(el for el in layout.elements if el.id == "FURN-012").geometry
+    )
+    result = apply_proposal(
+        layout,
+        {"action": "rotate_element", "element_id": "FURN-012", "angle_deg": 90.0},
+    )
+
+    assert result.valid is True
+    assert result.working_copy is not None
+    after_geom = to_shapely(
+        next(el for el in result.working_copy.elements if el.id == "FURN-012").geometry
+    )
+    assert abs(after_geom.centroid.x - before_geom.centroid.x) < 1e-6
+    assert abs(after_geom.centroid.y - before_geom.centroid.y) < 1e-6
+    # Original was 1.5 wide (x) by 1.6 tall (y); rotated 90 deg is 1.6 wide by 1.5 tall.
+    min_x, min_y, max_x, max_y = after_geom.bounds
+    assert abs((max_x - min_x) - 1.6) < 1e-6
+    assert abs((max_y - min_y) - 1.5) < 1e-6
+
+
+def test_applier_remove_element_movable_and_non_movable():
+    layout = _load_c03_vb()
+
+    ok = apply_proposal(
+        layout, {"action": "remove_element", "element_id": "FURN-012"}
+    )
+    assert ok.valid is True
+    assert ok.working_copy is not None
+    assert all(el.id != "FURN-012" for el in ok.working_copy.elements)
+
+    # ROOM-01 has movable=None
+    rejected_none = apply_proposal(
+        layout, {"action": "remove_element", "element_id": "ROOM-01"}
+    )
+    assert rejected_none.valid is False
+    assert "not movable" in (rejected_none.error or "")
+
+    # Explicit movable=False
+    layout_with_fixed = layout.model_copy(deep=True)
+    next(el for el in layout_with_fixed.elements if el.id == "FURN-012").properties.movable = False
+    rejected_false = apply_proposal(
+        layout_with_fixed, {"action": "remove_element", "element_id": "FURN-012"}
+    )
+    assert rejected_false.valid is False
+    assert "not movable" in (rejected_false.error or "")
+
+
+def test_applier_widen_opening_doors_and_rejects_non_doors():
+    layout = _load_c03_vb()
+
+    widened = apply_proposal(
+        layout,
+        {"action": "widen_opening", "element_id": "DOOR-01", "target_width_m": 1.4},
+    )
+    assert widened.valid is True
+    assert widened.working_copy is not None
+    door = next(el for el in widened.working_copy.elements if el.id == "DOOR-01")
+    assert door.properties.width_m == 1.4
+    # DOOR-01 was [[4, 1.5], [4, 2.5]] centered at (4, 2.0) -> now [[4, 1.3], [4, 2.7]].
+    assert door.geometry.coordinates == [[4.0, 1.3], [4.0, 2.7]]
+
+    rejected = apply_proposal(
+        layout,
+        {"action": "widen_opening", "element_id": "FURN-012", "target_width_m": 1.4},
+    )
+    assert rejected.valid is False
+    assert "door" in (rejected.error or "").lower()
+
+
+def test_applier_flag_for_manual_redesign_preserves_geometry():
+    layout = _load_c03_vb()
+    result = apply_proposal(
+        layout,
+        {
+            "action": "flag_for_manual_redesign",
+            "element_id": "FURN-012",
+            "reason": "Requires architect review",
+        },
+    )
+    assert result.valid is True
+    assert result.working_copy is not None
+    assert result.working_copy.elements == layout.elements
+    assert any("manual redesign" in w for w in result.warnings)
+
+
+def test_applier_rejects_unknown_actions_and_invalid_parameters():
+    layout = _load_c03_vb()
+
+    unknown = apply_proposal(
+        layout, {"action": "delete_wall", "element_id": "FURN-012"}
+    )
+    assert unknown.valid is False
+
+    extra_param = apply_proposal(
+        layout,
+        {
+            "action": "remove_element",
+            "element_id": "FURN-012",
+            "dx": 1.0,
+        },
+    )
+    assert extra_param.valid is False
+
+    bad_width = apply_proposal(
+        layout,
+        {
+            "action": "widen_opening",
+            "element_id": "DOOR-01",
+            "target_width_m": -0.5,
+        },
+    )
+    assert bad_width.valid is False
+
+    missing_el = apply_proposal(
+        layout,
+        {"action": "move_element", "element_id": "NO-SUCH-ID", "dx": 1.0, "dy": 0.0},
+    )
+    assert missing_el.valid is False
+
+
+def test_applier_rejects_geometry_validation_failure_out_of_bounds():
+    layout = _load_c03_vb()
+    out_of_bounds = apply_proposal(
+        layout,
+        {"action": "move_element", "element_id": "FURN-012", "dx": 20.0, "dy": 0.0},
+    )
+    assert out_of_bounds.valid is False
+    assert out_of_bounds.working_copy is None
+    assert "outside the declared layout bounds" in (out_of_bounds.error or "")
+
+
+# --- Verifier tests ---
+
+
+def test_verifier_precedence_indeterminate_beats_regression():
+    before = [_finding("EXIT_OBSTRUCTION:ROUTE-01:FURN-012", "EXIT_OBSTRUCTION", "FAIL", 0.0)]
+    after = [
+        _finding("CORRIDOR_CLEARANCE:CORR-01", "CORRIDOR_CLEARANCE", "FAIL", 0.2),
+        _finding("EXIT_REACHABILITY:ROOM-02", "EXIT_REACHABILITY", "INDETERMINATE"),
+    ]
+    result = evaluate_verification(
+        "EXIT_OBSTRUCTION:ROUTE-01:FURN-012", before, after
+    )
+    assert result.status == "INDETERMINATE"
+    assert result.new_fail_keys == ["CORRIDOR_CLEARANCE:CORR-01"]
+    assert result.indeterminate_keys == ["EXIT_REACHABILITY:ROOM-02"]
+
+
+def test_verifier_regression_when_new_fail_key_appears():
+    before = [_finding("EXIT_OBSTRUCTION:ROUTE-01:FURN-012", "EXIT_OBSTRUCTION", "FAIL", 0.0)]
+    after = [_finding("CORRIDOR_CLEARANCE:CORR-01", "CORRIDOR_CLEARANCE", "FAIL", 0.2)]
+    result = evaluate_verification(
+        "EXIT_OBSTRUCTION:ROUTE-01:FURN-012", before, after
+    )
+    assert result.status == "REGRESSION"
+    assert result.new_fail_keys == ["CORRIDOR_CLEARANCE:CORR-01"]
+
+
+def test_verifier_resolved_when_target_absent_and_no_new_failures():
+    before = [_finding("EXIT_OBSTRUCTION:ROUTE-01:FURN-012", "EXIT_OBSTRUCTION", "FAIL", 0.0)]
+    after = [_finding("EXIT_OBSTRUCTION:ROUTE-01:FURN-012", "EXIT_OBSTRUCTION", "PASS", 1.5)]
+    result = evaluate_verification(
+        "EXIT_OBSTRUCTION:ROUTE-01:FURN-012", before, after
+    )
+    assert result.status == "RESOLVED"
+
+
+def test_verifier_partially_resolved_and_unresolved_rules():
+    before = [_finding("CORRIDOR_CLEARANCE:CORR-01", "CORRIDOR_CLEARANCE", "FAIL", 0.2)]
+    after_improved = [
+        _finding("CORRIDOR_CLEARANCE:CORR-01", "CORRIDOR_CLEARANCE", "FAIL", 0.8)
+    ]
+    partial = evaluate_verification(
+        "CORRIDOR_CLEARANCE:CORR-01", before, after_improved
+    )
+    assert partial.status == "PARTIALLY_RESOLVED"
+
+    after_same = [
+        _finding("CORRIDOR_CLEARANCE:CORR-01", "CORRIDOR_CLEARANCE", "FAIL", 0.2)
+    ]
+    unresolved = evaluate_verification(
+        "CORRIDOR_CLEARANCE:CORR-01", before, after_same
+    )
+    assert unresolved.status == "UNRESOLVED"
+
+    # Undefined comparison direction or missing numeric measure never becomes PARTIALLY_RESOLVED.
+    before_reach = [_finding("EXIT_REACHABILITY:ROOM-01", "EXIT_REACHABILITY", "FAIL", 0.0)]
+    after_reach = [_finding("EXIT_REACHABILITY:ROOM-01", "EXIT_REACHABILITY", "FAIL", 1.0)]
+    reach_res = evaluate_verification(
+        "EXIT_REACHABILITY:ROOM-01", before_reach, after_reach
+    )
+    assert reach_res.status == "UNRESOLVED"
+
+    before_none = [_finding("CORRIDOR_CLEARANCE:CORR-01", "CORRIDOR_CLEARANCE", "FAIL", None)]
+    none_res = evaluate_verification(
+        "CORRIDOR_CLEARANCE:CORR-01", before_none, after_improved
+    )
+    assert none_res.status == "UNRESOLVED"
+
+
+def test_verify_proposal_end_to_end_c03_loop():
+    layout = _load_c03_vb()
+    config = RuleConfig()
+    target = "EXIT_OBSTRUCTION:ROUTE-01:FURN-012"
+
+    invalid = verify_proposal(
+        layout,
+        {"action": "move_element", "element_id": "FURN-012", "dx": 20.0, "dy": 0.0},
+        target,
+        config,
+        run_all_rules,
+    )
+    assert invalid.status == "INVALID_PROPOSAL"
+
+    regression = verify_proposal(
+        layout,
+        {"action": "move_element", "element_id": "FURN-012", "dx": -3.0, "dy": 0.0},
+        target,
+        config,
+        run_all_rules,
+    )
+    assert regression.status == "REGRESSION"
+    assert regression.new_fail_keys == ["CORRIDOR_CLEARANCE:CORR-01"]
+
+    resolved = verify_proposal(
+        layout,
+        {"action": "move_element", "element_id": "FURN-012", "dx": 3.0, "dy": 0.0},
+        target,
+        config,
+        run_all_rules,
+    )
+    assert resolved.status == "RESOLVED"
+    assert resolved.working_copy_version_id is not None
+
+    flagged = verify_proposal(
+        layout,
+        {"action": "flag_for_manual_redesign", "element_id": "FURN-012", "reason": "Needs review"},
+        target,
+        config,
+        run_all_rules,
+    )
+    assert flagged.status == "UNRESOLVED"
