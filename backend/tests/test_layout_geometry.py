@@ -9,7 +9,13 @@ from backend.app.engine.geometry import (
     to_shapely,
     validate_geometry,
 )
-from backend.app.models.layout import GeometrySpec, LayoutDocument, RuleFinding
+from backend.app.engine.rules import run_all_rules, run_single_rule
+from backend.app.models.layout import (
+    GeometrySpec,
+    LayoutDocument,
+    RuleConfig,
+    RuleFinding,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures" / "layouts"
@@ -200,4 +206,47 @@ def test_project_response_uses_layout_version_id_names(tmp_path, monkeypatch):
     assert result["layout_b_version_id"] is None
     assert "layout_a_id" not in result
     assert "layout_b_id" not in result
+
+
+def test_c03_open_plan_passes_all_three_rules():
+    layout = LayoutDocument.model_validate_json(
+        (FIXTURES / "c03_vA.json").read_text(encoding="utf-8-sig")
+    )
+    findings = run_all_rules(layout, RuleConfig())
+    assert {finding.rule_id for finding in findings} == {
+        "CORRIDOR_CLEARANCE", "EXIT_OBSTRUCTION", "EXIT_REACHABILITY"
+    }
+    assert all(finding.status == "PASS" for finding in findings)
+    assert all(finding.layout_version_id == layout.layout_version_id for finding in findings)
+
+
+def test_c03_revised_plan_reports_stable_corridor_and_exit_failures():
+    layout = LayoutDocument.model_validate_json(
+        (FIXTURES / "c03_vB.json").read_text(encoding="utf-8-sig")
+    )
+    findings = run_all_rules(layout, RuleConfig())
+    failing = {finding.finding_key for finding in findings if finding.status == "FAIL"}
+    assert "CORRIDOR_CLEARANCE:CORR-01" in failing
+    assert "EXIT_OBSTRUCTION:ROUTE-01:FURN-012" in failing
+    assert "EXIT_REACHABILITY:ROOM-01" not in failing
+    assert "EXIT_REACHABILITY:ROOM-02" not in failing
+
+
+def test_exit_obstruction_uses_buffer_without_revision_epsilon():
+    layout = LayoutDocument.model_validate_json(
+        (FIXTURES / "c03_vB.json").read_text(encoding="utf-8-sig")
+    )
+    # Route/furniture gap is exactly zero in this fixture; any positive buffer fails.
+    findings = run_single_rule(layout, "EXIT_OBSTRUCTION", RuleConfig(exit_route_buffer_m=0.001))
+    assert findings[0].status == "FAIL"
+    assert findings[0].measured_value == 0
+
+
+def test_rules_do_not_change_the_input_layout():
+    layout = LayoutDocument.model_validate_json(
+        (FIXTURES / "c03_vB.json").read_text(encoding="utf-8-sig")
+    )
+    before = layout.model_dump(mode="json")
+    run_all_rules(layout, RuleConfig())
+    assert layout.model_dump(mode="json") == before
 

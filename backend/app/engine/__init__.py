@@ -5,11 +5,14 @@ from .geometry import (
     to_shapely,
     validate_geometry,
 )
+from .rules import run_all_rules, run_single_rule
 
 __all__ = [
     "GeometryValidationError",
     "from_shapely",
     "geometry_copy",
+    "run_all_rules",
+    "run_single_rule",
     "to_shapely",
     "validate_geometry",
 ]
