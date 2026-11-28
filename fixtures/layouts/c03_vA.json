@@ -1,0 +1,18 @@
+{
+  "layout_version_id": "fixture-c03-a",
+  "version_label": "A",
+  "units": "m",
+  "bounds": [0, 0, 14, 4],
+  "warnings": [],
+  "elements": [
+    {"id":"ROOM-01","type":"room","geometry":{"kind":"polygon","coordinates":[[[0,0],[4,0],[4,4],[0,4],[0,0]]]},"properties":{"name":"Room 1"}},
+    {"id":"CORR-01","type":"corridor","geometry":{"kind":"polygon","coordinates":[[[4,1],[10,1],[10,3],[4,3],[4,1]]]},"properties":{"name":"Main corridor","spine":[[4,2],[10,2]]}},
+    {"id":"ROOM-02","type":"room","geometry":{"kind":"polygon","coordinates":[[[10,0],[14,0],[14,4],[10,4],[10,0]]]},"properties":{"name":"Room 2"}},
+    {"id":"DOOR-01","type":"door","geometry":{"kind":"linestring","coordinates":[[4,1.5],[4,2.5]]},"properties":{"width_m":1,"connects":["ROOM-01","CORR-01"]}},
+    {"id":"DOOR-02","type":"door","geometry":{"kind":"linestring","coordinates":[[10,1.5],[10,2.5]]},"properties":{"width_m":1,"connects":["CORR-01","ROOM-02"]}},
+    {"id":"EXIT-01","type":"exit","geometry":{"kind":"point","coordinates":[10,2]},"properties":{"name":"Exit"}},
+    {"id":"ROUTE-01","type":"exit_route","geometry":{"kind":"polygon","coordinates":[[[7,1],[10,1],[10.5,3],[7,3],[7,1]]]},"properties":{"name":"Exit access route"}},
+    {"id":"FURN-012","type":"furniture","geometry":{"kind":"polygon","coordinates":[[[1,1],[2,1],[2,2],[1,2],[1,1]]]},"properties":{"name":"Storage cabinet","movable":true}}
+  ]
+}
+

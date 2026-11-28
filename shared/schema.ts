@@ -1,0 +1,52 @@
+export type Point2D = [number, number];
+export type GeometrySpec =
+  | { kind: "point"; coordinates: Point2D }
+  | { kind: "linestring"; coordinates: Point2D[] }
+  | { kind: "polygon"; coordinates: Point2D[][] };
+
+export type ElementType =
+  | "wall" | "room" | "corridor" | "door" | "furniture"
+  | "equipment" | "exit" | "exit_route";
+export type VersionLabel = "A" | "B" | "WORKING_COPY";
+
+export interface ElementProperties {
+  movable?: boolean | null;
+  thickness_m?: number | null;
+  width_m?: number | null;
+  connects?: [string, string] | null;
+  occupiable?: boolean | null;
+  spine?: Point2D[] | null;
+  [key: string]: unknown;
+}
+
+export interface SourceRef {
+  format: string;
+  layer?: string | null;
+  handle?: string | null;
+  confidence: number;
+  [key: string]: unknown;
+}
+
+export interface LayoutElement {
+  id: string;
+  type: ElementType;
+  geometry: GeometrySpec;
+  properties: ElementProperties;
+  source_ref: SourceRef;
+}
+
+export interface LayoutDocument {
+  layout_version_id: string;
+  version_label: VersionLabel;
+  units: "m";
+  bounds: [number, number, number, number];
+  elements: LayoutElement[];
+  warnings: string[];
+}
+
+export interface RuleConfig {
+  min_corridor_clearance_m: number;
+  min_door_width_m: number;
+  exit_route_buffer_m: number;
+}
+
