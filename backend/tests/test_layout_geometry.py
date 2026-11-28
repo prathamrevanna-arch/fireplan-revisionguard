@@ -9,7 +9,7 @@ from backend.app.engine.geometry import (
     to_shapely,
     validate_geometry,
 )
-from backend.app.models.layout import GeometrySpec, LayoutDocument
+from backend.app.models.layout import GeometrySpec, LayoutDocument, RuleFinding
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures" / "layouts"
@@ -96,6 +96,56 @@ def test_duplicate_element_ids_are_rejected():
     raw["elements"].append(raw["elements"][0])
     with pytest.raises(ValueError, match="unique"):
         LayoutDocument.model_validate(raw)
+
+
+def test_rule_finding_matches_the_shared_contract():
+    finding = RuleFinding.model_validate(
+        {
+            "finding_id": "60d1d933-8b41-4937-9162-548012702e6e",
+            "finding_key": "CORRIDOR_CLEARANCE:CORR-01",
+            "rule_id": "CORRIDOR_CLEARANCE",
+            "status": "FAIL",
+            "severity": "high",
+            "affected_elements": ["CORR-01"],
+            "measured_value": 0.8,
+            "required_value": 1.2,
+            "unit": "m",
+            "pinch_point": [4.2, 7.1],
+            "explanation": "The corridor is below its configured clearance.",
+            "layout_version_id": "c03-vA",
+        }
+    )
+    assert finding.status == "FAIL"
+    assert str(finding.finding_id) == "60d1d933-8b41-4937-9162-548012702e6e"
+    assert finding.layout_version_id == "c03-vA"
+
+
+@pytest.mark.parametrize(
+    "kind,coordinates",
+    [
+        ("linestring", [[1, 1], [1, 1]]),
+        ("polygon", [[[1, 1], [1, 1], [1, 1], [1, 1]]]),
+    ],
+)
+def test_zero_size_geometry_is_rejected(kind, coordinates):
+    layout = LayoutDocument.model_validate(
+        {
+            "layout_version_id": "degenerate",
+            "version_label": "B",
+            "bounds": [0, 0, 3, 3],
+            "elements": [
+                {
+                    "id": "DEGENERATE",
+                    "type": "corridor" if kind == "linestring" else "room",
+                    "geometry": {"kind": kind, "coordinates": coordinates},
+                }
+            ],
+        }
+    )
+    with pytest.raises(
+        GeometryValidationError, match="unusable|empty|cannot be repaired"
+    ):
+        validate_geometry(layout)
 
 
 from fastapi import HTTPException

@@ -5,6 +5,7 @@ from backend.app.models.layout import (
     LayoutDocument,
     LayoutElement,
     RuleConfig,
+    RuleFinding,
     SourceRef,
 )
 from backend.app.models.verification import (

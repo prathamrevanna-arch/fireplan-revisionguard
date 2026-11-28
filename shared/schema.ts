@@ -50,3 +50,20 @@ export interface RuleConfig {
   exit_route_buffer_m: number;
 }
 
+export type RuleFindingStatus = "PASS" | "FAIL" | "INDETERMINATE" | "NOT_APPLICABLE";
+
+export interface RuleFinding {
+  finding_id: string;
+  finding_key: string;
+  rule_id: string;
+  status: RuleFindingStatus;
+  severity: string;
+  affected_elements: string[];
+  measured_value: number | null;
+  required_value: number | null;
+  unit: "m";
+  pinch_point: Point2D | null;
+  explanation: string;
+  layout_version_id: string;
+}
+
