@@ -137,3 +137,17 @@ def test_layout_upload_returns_422_for_repair_that_splits_geometry(
         upload_layout(project["project_id"], LayoutUpload(layout=layout))
     assert error.value.status_code == 422
 
+
+def test_project_response_uses_layout_version_id_names(tmp_path, monkeypatch):
+    from backend.app import db
+    from backend.app.routers.projects import ProjectCreate, create_project, get_project
+
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "project-response.sqlite3")
+    db.init_db()
+    created = create_project(ProjectCreate(name="response-test"))
+    result = get_project(created["project_id"])
+    assert result["layout_a_version_id"] is None
+    assert result["layout_b_version_id"] is None
+    assert "layout_a_id" not in result
+    assert "layout_b_id" not in result
+

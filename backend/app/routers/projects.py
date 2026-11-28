@@ -56,8 +56,8 @@ def get_project(project_id: str):
         "project_id": p["project_id"],
         "name": p["name"],
         "rule_config": json.loads(p["rule_config_json"]),
-        "layout_a_id": latest.get("A"),
-        "layout_b_id": latest.get("B"),
+        "layout_a_version_id": latest.get("A"),
+        "layout_b_version_id": latest.get("B"),
     }
 
 
