@@ -67,3 +67,22 @@ export interface RuleFinding {
   layout_version_id: string;
 }
 
+export type VerificationStatus =
+  | "RESOLVED"
+  | "PARTIALLY_RESOLVED"
+  | "UNRESOLVED"
+  | "REGRESSION"
+  | "INVALID_PROPOSAL"
+  | "INDETERMINATE";
+
+export interface VerificationResult {
+  status: VerificationStatus;
+  target_finding_key: string;
+  before_fail_keys: string[];
+  after_fail_keys: string[];
+  new_fail_keys: string[];
+  indeterminate_keys: string[];
+  working_copy_version_id: string | null;
+  summary: string;
+}
+

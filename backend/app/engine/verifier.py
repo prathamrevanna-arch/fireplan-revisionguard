@@ -4,8 +4,7 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 from backend.app.engine.applier import apply_proposal
-from backend.app.models.findings import RuleFinding
-from backend.app.models.layout import LayoutDocument, RuleConfig
+from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
 from backend.app.models.verification import ProposalAction, VerificationResult
 
 RulesRunner = Callable[[LayoutDocument, RuleConfig], list[RuleFinding]]
@@ -15,7 +14,6 @@ RulesRunner = Callable[[LayoutDocument, RuleConfig], list[RuleFinding]]
 # PARTIALLY_RESOLVED.
 IMPROVEMENT_DIRECTION: dict[str, Literal["higher", "lower"]] = {
     "CORRIDOR_CLEARANCE": "higher",
-    "DOOR_WIDTH": "higher",
     "EXIT_OBSTRUCTION": "higher",
 }
 

@@ -1,4 +1,3 @@
-from backend.app.models.findings import FindingStatus, RuleFinding
 from backend.app.models.layout import (
     ElementProperties,
     GeometrySpec,
@@ -6,6 +5,7 @@ from backend.app.models.layout import (
     LayoutElement,
     RuleConfig,
     RuleFinding,
+    RuleFindingStatus,
     SourceRef,
 )
 from backend.app.models.verification import (
@@ -19,7 +19,6 @@ from backend.app.models.verification import (
 __all__ = [
     "ApplyResult",
     "ElementProperties",
-    "FindingStatus",
     "GeometrySpec",
     "LayoutDocument",
     "LayoutElement",
@@ -27,6 +26,7 @@ __all__ = [
     "ProposalActionType",
     "RuleConfig",
     "RuleFinding",
+    "RuleFindingStatus",
     "SourceRef",
     "VerificationResult",
     "VerificationStatus",

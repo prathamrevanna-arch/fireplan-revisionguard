@@ -1,10 +1,14 @@
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 from backend.app.engine.applier import apply_proposal
 from backend.app.engine.geometry import to_shapely
-from backend.app.engine.verifier import evaluate_verification, verify_proposal
-from backend.app.models.findings import RuleFinding
-from backend.app.models.layout import LayoutDocument, RuleConfig
+from backend.app.engine.verifier import (
+    IMPROVEMENT_DIRECTION,
+    evaluate_verification,
+    verify_proposal,
+)
+from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
 from backend.tests.mocks import run_all_rules
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,11 +28,14 @@ def _finding(
     measured_value: float | None = None,
 ) -> RuleFinding:
     return RuleFinding(
-        finding_id=f"id-{key}-{status}",
+        finding_id=uuid5(NAMESPACE_URL, f"v1:{key}:{status}"),
         finding_key=key,
         rule_id=rule_id,
         status=status,
+        severity="HIGH" if status == "FAIL" else "INFO",
+        affected_elements=["EL-1"],
         measured_value=measured_value,
+        explanation=f"{key} is {status}.",
         layout_version_id="v1",
     )
 
@@ -254,6 +261,21 @@ def test_verifier_partially_resolved_and_unresolved_rules():
         "CORRIDOR_CLEARANCE:CORR-01", before_none, after_improved
     )
     assert none_res.status == "UNRESOLVED"
+
+    # EXIT_OBSTRUCTION improves when obstacle-to-route distance increases.
+    before_obs = [_finding("EXIT_OBSTRUCTION:ROUTE-01:FURN-012", "EXIT_OBSTRUCTION", "FAIL", 0.1)]
+    after_obs = [_finding("EXIT_OBSTRUCTION:ROUTE-01:FURN-012", "EXIT_OBSTRUCTION", "FAIL", 0.3)]
+    obs_res = evaluate_verification(
+        "EXIT_OBSTRUCTION:ROUTE-01:FURN-012", before_obs, after_obs
+    )
+    assert obs_res.status == "PARTIALLY_RESOLVED"
+
+    # DOOR_WIDTH is outside the current three rules, so it never marks PARTIALLY_RESOLVED.
+    assert "DOOR_WIDTH" not in IMPROVEMENT_DIRECTION
+    before_door = [_finding("DOOR_WIDTH:DOOR-01", "DOOR_WIDTH", "FAIL", 0.7)]
+    after_door = [_finding("DOOR_WIDTH:DOOR-01", "DOOR_WIDTH", "FAIL", 0.8)]
+    door_res = evaluate_verification("DOOR_WIDTH:DOOR-01", before_door, after_door)
+    assert door_res.status == "UNRESOLVED"
 
 
 def test_verify_proposal_end_to_end_c03_loop():
