@@ -60,6 +60,13 @@ def validate_geometry(layout: LayoutDocument) -> tuple[LayoutDocument, list[str]
         geometry = to_shapely(element.geometry)
         if geometry.is_empty:
             raise GeometryValidationError(f"Element {element.id} has empty geometry")
+        if geometry.is_valid and (
+            (geometry.geom_type == "LineString" and geometry.length == 0)
+            or (geometry.geom_type == "Polygon" and geometry.area == 0)
+        ):
+            raise GeometryValidationError(
+                f"Element {element.id} has unusable zero-length or zero-area geometry"
+            )
 
         if not geometry.is_valid:
             repaired = make_valid(geometry, method="structure", keep_collapsed=False)
@@ -81,6 +88,15 @@ def validate_geometry(layout: LayoutDocument) -> tuple[LayoutDocument, list[str]
                 f"Element {element.id} was repaired in a working copy; the uploaded layout is unchanged."
             )
             geometry = repaired
+
+        # Repairs can change a shape's dimensions, so check usability again after
+        # repair before returning a layout that downstream rules will trust.
+        if (geometry.geom_type == "LineString" and geometry.length == 0) or (
+            geometry.geom_type == "Polygon" and geometry.area == 0
+        ):
+            raise GeometryValidationError(
+                f"Element {element.id} repair produced unusable geometry"
+            )
 
         gx0, gy0, gx1, gy1 = geometry.bounds
         if (
