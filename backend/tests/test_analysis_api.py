@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+
+from backend.app import db
+from backend.app.main import app
+from backend.app.models.layout import LayoutDocument
+from backend.app.routers.analysis import (
+    CheckRequest,
+    CompareRequest,
+    check_project,
+    compare_project,
+    get_findings,
+)
+from backend.app.routers.projects import (
+    LayoutUpload,
+    ProjectCreate,
+    create_project,
+    upload_layout,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "api.sqlite3")
+    db.init_db()
+    return create_project(ProjectCreate(name="api-test"))["project_id"]
+
+
+def _upload(project_id: str, filename: str) -> dict:
+    layout = LayoutDocument.model_validate_json(
+        (ROOT / "fixtures/layouts" / filename).read_text(encoding="utf-8-sig")
+    )
+    return upload_layout(project_id, LayoutUpload(layout=layout))
+
+
+def test_upload_compare_check_and_findings_round_trip(project):
+    saved_a = _upload(project, "c03_vA.json")
+    saved_b = _upload(project, "c03_vB.json")
+
+    comparison = compare_project(project, None)
+    assert comparison["layout_a_version_id"] == saved_a["layout_version_id"]
+    assert comparison["layout_b_version_id"] == saved_b["layout_version_id"]
+    assert any(change["before_element_id"] == "FURN-012" for change in comparison["changes"])
+
+    checked = check_project(project, None)
+    assert checked["status"] == "COMPLETE"
+    assert checked["layout_version_id"] == saved_b["layout_version_id"]
+    assert {finding["status"] for finding in checked["findings"]} >= {"FAIL"}
+    assert all(finding["finding_id"] for finding in checked["findings"])
+
+    loaded = get_findings(project, saved_b["layout_version_id"])
+    assert {f["finding_id"] for f in loaded["findings"]} == {
+        f["finding_id"] for f in checked["findings"]
+    }
+
+
+def test_compare_requires_both_saved_versions(project):
+    with pytest.raises(HTTPException) as error:
+        compare_project(project, CompareRequest())
+    assert error.value.status_code == 422
+
+
+def test_layout_versions_are_immutable_and_duplicate_ids_conflict(project):
+    _upload(project, "c03_vA.json")
+    layout = LayoutDocument.model_validate_json(
+        (ROOT / "fixtures/layouts/c03_vA.json").read_text(encoding="utf-8-sig")
+    )
+    with pytest.raises(HTTPException) as error:
+        upload_layout(project, LayoutUpload(layout=layout))
+    assert error.value.status_code == 409
+
+
+def test_missing_project_returns_404(project):
+    for operation in (
+        lambda: compare_project("missing-project", None),
+        lambda: check_project("missing-project", CheckRequest()),
+        lambda: get_findings("missing-project"),
+    ):
+        with pytest.raises(HTTPException) as error:
+            operation()
+        assert error.value.status_code == 404
+
+
+def test_rule_engine_failure_is_saved_as_indeterminate(project, monkeypatch):
+    _upload(project, "c03_vB.json")
+
+    def fail_engine(*_args, **_kwargs):
+        raise RuntimeError("simulated engine failure")
+
+    monkeypatch.setattr("backend.app.routers.analysis.run_all_rules", fail_engine)
+    result = check_project(project, None)
+    assert result["status"] == "INDETERMINATE"
+    assert result["findings"][0]["status"] == "INDETERMINATE"
+    persisted = get_findings(project)["findings"]
+    assert persisted[0]["rule_id"] == "ENGINE"
+
+
+def test_all_step_four_routes_are_mounted():
+    paths = app.openapi()["paths"]
+    assert "/api/v1/projects/{project_id}/layouts" in paths
+    assert "/api/v1/projects/{project_id}/compare" in paths
+    assert "/api/v1/projects/{project_id}/check" in paths
+    assert "/api/v1/projects/{project_id}/findings" in paths
