@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import json
 import uuid
 from datetime import UTC, datetime
@@ -76,12 +75,10 @@ def get_agnes_client() -> AgnesClient:
     return AgnesClient()
 
 
-def get_rules_runner() -> RulesRunner | None:
-    try:
-        rules_module = importlib.import_module("backend.app.engine.rules")
-    except ImportError:
-        return None
-    return getattr(rules_module, "run_all_rules", None)
+def get_rules_runner() -> RulesRunner:
+    from backend.app.engine.rules import run_all_rules
+
+    return run_all_rules
 
 
 def _load_prior_attempts(db, finding_id: str) -> tuple[list[PriorAttempt], int]:
@@ -192,7 +189,7 @@ def propose_for_finding(
 @router.post("/proposals/{proposal_id}/verify", status_code=201, response_model=VerifyResponse)
 def verify_saved_proposal(
     proposal_id: str,
-    rules_runner: Annotated[RulesRunner | None, Depends(get_rules_runner)],
+    rules_runner: Annotated[RulesRunner, Depends(get_rules_runner)],
 ):
     with connect() as db:
         proposal_row = db.execute(
@@ -228,12 +225,6 @@ def verify_saved_proposal(
         raise HTTPException(
             422,
             f"Maximum verification iterations ({MAX_VERIFICATION_ITERATIONS}) reached for this finding",
-        )
-
-    if rules_runner is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Deterministic rule engine (backend.app.engine.rules) is not yet available.",
         )
 
     proposal = ProposalAction.model_validate_json(proposal_row["proposal_json"])
