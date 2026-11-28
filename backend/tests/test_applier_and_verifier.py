@@ -8,7 +8,12 @@ from backend.app.engine.verifier import (
     evaluate_verification,
     verify_proposal,
 )
-from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
+from backend.app.models.layout import (
+    LayoutDocument,
+    RuleConfig,
+    RuleFinding,
+    RuleFindingStatus,
+)
 from backend.tests.mocks import run_all_rules
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,7 +29,7 @@ def _load_c03_vb() -> LayoutDocument:
 def _finding(
     key: str,
     rule_id: str,
-    status: str,
+    status: RuleFindingStatus,
     measured_value: float | None = None,
 ) -> RuleFinding:
     return RuleFinding(

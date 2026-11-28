@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from shapely.ops import nearest_points
 
@@ -17,7 +17,7 @@ from backend.app.models.layout import (
 _AREA_EPSILON = 1e-6
 
 
-def _finding_uuid(version_id: str, finding_key: str) -> uuid5:
+def _finding_uuid(version_id: str, finding_key: str) -> UUID:
     return uuid5(NAMESPACE_URL, f"{version_id}:{finding_key}")
 
 
