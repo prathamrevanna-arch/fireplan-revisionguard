@@ -4,6 +4,7 @@ import c03VersionA from "@fixtures/c03_vA.json";
 import c03VersionB from "@fixtures/c03_vB.json";
 import type { DiffEntry, GeometrySpec, LayoutDocument, LayoutElement, RevisionDiff, RuleFinding } from "@shared/schema";
 import { DiffList } from "./components/DiffList";
+import { DxfImportPanel } from "./components/DxfImportPanel";
 import { FloorPlanViewer } from "./components/FloorPlanViewer";
 
 interface ProjectCreated {
@@ -73,6 +74,7 @@ export default function App() {
   const [findings, setFindings] = useState<RuleFinding[]>([]);
   const [selectedChange, setSelectedChange] = useState<DiffEntry | null>(null);
   const [showSampleProposal, setShowSampleProposal] = useState(false);
+  const [importedDxfProjectId, setImportedDxfProjectId] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -103,6 +105,7 @@ export default function App() {
       setFindings(checkResponse.findings);
       setSelectedChange(null);
       setShowSampleProposal(false);
+      setImportedDxfProjectId("");
       setMessage(`C03 loaded. The backend saved both plans and returned ${diffResponse.changes.length} change(s) and ${checkResponse.findings.length} rule finding(s).`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The C03 check could not be completed.");
@@ -110,6 +113,43 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function showImportedDxf(projectId: string, layout: LayoutDocument, nextFindings: RuleFinding[], warnings: string[]) {
+    setError("");
+    const sameProject = importedDxfProjectId === projectId;
+    const nextA = sameProject ? (layout.version_label === "A" ? layout : layoutA ?? layout) : layout;
+    const nextB = sameProject ? (layout.version_label === "B" ? layout : layoutB ?? layout) : layout;
+    let nextDiff: RevisionDiff = {
+      layout_a_version_id: layout.layout_version_id,
+      layout_b_version_id: layout.layout_version_id,
+      changes: [],
+    };
+    let visibleFindings = nextFindings;
+    try {
+      if (nextA.version_label === "A" && nextB.version_label === "B") {
+        nextDiff = await api<RevisionDiff>(`/projects/${projectId}/compare`, {
+          layout_a_version_id: nextA.layout_version_id,
+          layout_b_version_id: nextB.layout_version_id,
+        });
+        if (layout.version_label !== "B") {
+          const checked = await api<CheckResponse>(`/projects/${projectId}/check`, {
+            layout_version_id: nextB.layout_version_id,
+          });
+          visibleFindings = checked.findings;
+        }
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The imported DXF versions could not be compared.");
+    }
+    setImportedDxfProjectId(projectId);
+    setLayoutA(nextA);
+    setLayoutB(nextB);
+    setRevisionDiff(nextDiff);
+    setFindings(visibleFindings);
+    setSelectedChange(null);
+    setShowSampleProposal(false);
+    setMessage(`Imported Version ${layout.version_label} as a saved plan. ${visibleFindings.length} real rule finding(s) returned.${warnings.length ? ` Review ${warnings.length} warning(s) in the import panel.` : ""}`);
   }
 
   const proposedOverlay = layoutB && showSampleProposal ? sampleProposal(layoutB) : [];
@@ -120,7 +160,7 @@ export default function App() {
         <div>
           <p className="eyebrow">FirePlan RevisionGuard · Developer A preview</p>
           <h1>Compare floor plan revisions</h1>
-          <p className="intro">Load the agreed C03 example to see the real backend comparison and safety findings beside the floor plan.</p>
+          <p className="intro">Load the agreed C03 example or inspect your own DXF drawing to see the plan and real safety findings.</p>
         </div>
         <button className="primary-button" type="button" onClick={loadC03} disabled={busy}>
           {busy ? "Checking C03…" : "Load and check C03"}
@@ -129,8 +169,10 @@ export default function App() {
 
       <section className={`status-message${error ? " status-error" : ""}`} aria-live="polite">
         <span className="status-dot" />
-        <div><strong>{error ? "Could not load C03" : "C03 demo"}</strong><p>{error || message || "The plans are checked by the local API; results are not invented in the browser."}</p></div>
+        <div><strong>{error ? "Could not load C03" : layoutB?.layout_version_id.startsWith("dxf-") ? "DXF plan imported" : "C03 demo"}</strong><p>{error || message || "Plans are checked by the local API; results are not invented in the browser."}</p></div>
       </section>
+
+      <DxfImportPanel onImported={showImportedDxf} />
 
       {layoutA && layoutB && revisionDiff ? (
         <>
