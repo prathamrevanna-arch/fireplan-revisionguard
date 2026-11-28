@@ -89,7 +89,7 @@ def isolated_env(tmp_path, monkeypatch):
     app.dependency_overrides.clear()
 
 
-def test_routes_not_found_and_missing_real_engine(isolated_env):
+def test_routes_not_found_and_missing_real_engine(isolated_env, monkeypatch):
     client = TestClient(app)
     assert client.post("/api/v1/findings/missing/propose").status_code == 404
     assert client.post("/api/v1/proposals/missing/verify").status_code == 404
@@ -102,7 +102,8 @@ def test_routes_not_found_and_missing_real_engine(isolated_env):
     )
     assert client.get("/api/v1/projects/missing/report").status_code == 404
 
-    # Without rules override, /verify must not silently use backend.tests.mocks
+    # When backend.app.engine.rules is unavailable, /verify must return 503
+    # rather than silently importing backend.tests.mocks.
     _, finding_id, _ = _seed_project_with_c03(client)
     agnes = _mock_agnes(
         [{"action": "move_element", "element_id": "FURN-012", "dx": 3.0, "dy": 0.0}]
@@ -112,6 +113,16 @@ def test_routes_not_found_and_missing_real_engine(isolated_env):
     assert prop.status_code == 201
     proposal_id = prop.json()["proposal_id"]
 
+    import importlib
+
+    real_import_module = importlib.import_module
+
+    def _missing_rules(name: str, package: str | None = None):
+        if name == "backend.app.engine.rules":
+            raise ImportError("rules not available")
+        return real_import_module(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", _missing_rules)
     verify_resp = client.post(f"/api/v1/proposals/{proposal_id}/verify")
     assert verify_resp.status_code == 503
 

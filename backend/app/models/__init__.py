@@ -1,3 +1,4 @@
+from backend.app.models.diff import DiffEntry, RevisionDiff
 from backend.app.models.layout import (
     ElementProperties,
     GeometrySpec,
@@ -18,12 +19,14 @@ from backend.app.models.verification import (
 
 __all__ = [
     "ApplyResult",
+    "DiffEntry",
     "ElementProperties",
     "GeometrySpec",
     "LayoutDocument",
     "LayoutElement",
     "ProposalAction",
     "ProposalActionType",
+    "RevisionDiff",
     "RuleConfig",
     "RuleFinding",
     "RuleFindingStatus",
@@ -31,4 +34,3 @@ __all__ = [
     "VerificationResult",
     "VerificationStatus",
 ]
-

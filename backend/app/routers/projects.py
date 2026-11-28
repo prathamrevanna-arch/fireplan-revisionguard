@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
 from datetime import UTC, datetime
 
@@ -79,16 +80,19 @@ def upload_layout(project_id: str, payload: LayoutUpload):
         raise HTTPException(
             422, "Working copies cannot be uploaded as immutable versions"
         )
-    with connect() as db:
-        db.execute(
-            "INSERT INTO layout_versions VALUES(?,?,?,?,CURRENT_TIMESTAMP)",
-            (
-                normalized.layout_version_id,
-                project_id,
-                normalized.version_label,
-                normalized.model_dump_json(),
-            ),
-        )
+    try:
+        with connect() as db:
+            db.execute(
+                "INSERT INTO layout_versions VALUES(?,?,?,?,CURRENT_TIMESTAMP)",
+                (
+                    normalized.layout_version_id,
+                    project_id,
+                    normalized.version_label,
+                    normalized.model_dump_json(),
+                ),
+            )
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, "This layout_version_id is already saved") from exc
     return {
         "layout_version_id": normalized.layout_version_id,
         "version_label": normalized.version_label,

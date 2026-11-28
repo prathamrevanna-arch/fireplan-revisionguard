@@ -113,3 +113,20 @@ export interface ApprovalRecord {
   decided_at: string;
 }
 
+export type DiffStatus = "ADDED" | "REMOVED" | "MODIFIED" | "RELOCATED" | "UNCHANGED" | "UNCERTAIN";
+
+export interface DiffEntry {
+  status: DiffStatus;
+  before_element_id: string | null;
+  after_element_id: string | null;
+  element_type: string;
+  confidence: number;
+  reason: string;
+  candidate_ids: string[];
+}
+
+export interface RevisionDiff {
+  layout_a_version_id: string;
+  layout_b_version_id: string;
+  changes: DiffEntry[];
+}
