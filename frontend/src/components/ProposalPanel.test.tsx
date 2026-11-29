@@ -37,7 +37,7 @@ function proposal(action: ProposeResponse["proposal"]["action"]): ProposeRespons
   };
 }
 
-function renderPanel(activeProposal: ProposeResponse, error: ApiError | null = null) {
+function renderPanel(activeProposal: ProposeResponse, error: ApiError | null = null, rejectedProposal = false) {
   return render(
     <ProposalPanel
       selectedFinding={finding}
@@ -45,6 +45,7 @@ function renderPanel(activeProposal: ProposeResponse, error: ApiError | null = n
       activeVerification={null}
       proposeLoading={false}
       verifyLoading={false}
+      rejectedProposal={rejectedProposal}
       error={error}
       onRequestProposal={vi.fn()}
       onVerifyProposal={vi.fn()}
@@ -67,6 +68,22 @@ describe("ProposalPanel iteration flow", () => {
     renderPanel(proposal("move_element"));
 
     expect(screen.getByRole("button", { name: /Verify this proposal before revising/i })).toBeDisabled();
+  });
+
+  it("lets the user replace a proposal rejected by the geometry validator", () => {
+    renderPanel(proposal("move_element"), null, true);
+
+    expect(screen.getByRole("button", { name: /Ask for a safer suggestion/i })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Check this suggestion/i })).not.toBeInTheDocument();
+  });
+
+  it("shows the direction of a suggested move", () => {
+    const downward = proposal("move_element");
+    downward.proposal.dx = 0;
+    downward.proposal.dy = -1.5;
+    renderPanel(downward);
+
+    expect(screen.getByText("Move it 1.50 m down")).toBeInTheDocument();
   });
 
   it("shows manual redesign guidance and does not offer meaningless verification", () => {

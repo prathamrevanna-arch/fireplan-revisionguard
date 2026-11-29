@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { VerifyResponse } from "../api/client";
+import { ApiError, type VerifyResponse } from "../api/client";
 import { VerificationView } from "./VerificationView";
 
 const regressionVerification: VerifyResponse = {
@@ -31,6 +31,25 @@ const regressionVerification: VerifyResponse = {
 };
 
 describe("VerificationView", () => {
+  it("explains that an out-of-bounds suggestion was rejected without changing the saved plan", () => {
+    render(
+      <VerificationView
+        activeVerification={null}
+        history={[]}
+        approval={null}
+        approveLoading={false}
+        proposeLoading={false}
+        verifyError={new ApiError(422, "INVALID_PROPOSAL: Element FURN-012 extends outside the declared layout bounds")}
+        onReviseWithAgnes={vi.fn()}
+        onApproveDecision={vi.fn()}
+        onRetryVerify={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/put part of an item outside the floor plan/i);
+    expect(screen.getByText(/Request another suggestion or revise the plan yourself/i)).toBeInTheDocument();
+  });
+
   it("requires a reviewer note and shows override warning when status is not RESOLVED", () => {
     const onApproveDecision = vi.fn();
     render(

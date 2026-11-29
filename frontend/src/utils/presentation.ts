@@ -32,6 +32,12 @@ export function layoutElementLabel(element: LayoutElement): string {
 
 export function readableError(message: string): string {
   if (message.toLowerCase().includes("backend unreachable")) return "The app server could not be reached. Check that it is running, then try again.";
+  if (/invalid[_ ]proposal/i.test(message) && /outside the declared layout bounds/i.test(message)) {
+    return "This suggestion would put part of an item outside the floor plan. It was rejected before the safety check, so your saved plan is unchanged. Ask for another suggestion.";
+  }
+  if (message.includes("Agnes could not suggest a safe change")) {
+    return "The AI could not find a safe change that fits inside the plan. Your saved plan is unchanged. Ask again or have a designer revise it.";
+  }
   if (message.includes("AGNES_API_KEY is not configured")) {
     return "AI suggestions are not set up yet. Add your Agnes API key to the repository's .env file, then restart the app server. Keep the key out of GitHub.";
   }

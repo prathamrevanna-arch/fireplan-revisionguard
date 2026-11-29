@@ -73,7 +73,9 @@ export function VerificationView({
 
         {!activeVerification || !v ? (
           <p className="rg-muted-note">
-            First request a suggestion. Then check whether it fixes the issue without creating another one.
+            {verifyError
+              ? "Request another suggestion or revise the plan yourself."
+              : "First request a suggestion. Then check whether it fixes the issue without creating another one."}
           </p>
         ) : (
           <>

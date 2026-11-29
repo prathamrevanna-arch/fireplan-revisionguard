@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import httpx
 import pytest
@@ -10,6 +10,7 @@ from backend.app import db
 from backend.app.ai.agnes_client import AgnesClient
 from backend.app.main import app
 from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
+from backend.app.models.verification import ProposalAction
 from backend.app.routers.verification import get_agnes_client, get_rules_runner
 from backend.tests import mocks
 
@@ -59,10 +60,12 @@ def _seed_project_with_c03(client: TestClient) -> tuple[str, str, LayoutDocument
     return project_id, finding_id, layout_b
 
 
-def _mock_agnes(proposals: list[dict]) -> AgnesClient:
+def _mock_agnes(proposals: list[dict], seen_requests: list[dict] | None = None) -> AgnesClient:
     queue = list(proposals)
 
-    def handler(_: httpx.Request) -> httpx.Response:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if seen_requests is not None:
+            seen_requests.append(json.loads(request.content.decode("utf-8")))
         item = queue.pop(0)
         return httpx.Response(
             200,
@@ -174,6 +177,8 @@ def test_three_iteration_cap_invalid_proposal_and_terminal_quota_error(isolated_
             {"action": "move_element", "element_id": "FURN-012", "dx": -2.6, "dy": 0.0},
             # Invalid proposal (out of bounds)
             {"action": "move_element", "element_id": "FURN-012", "dx": 50.0, "dy": 0.0},
+            # Corrected proposal requested by the geometry validator
+            {"action": "move_element", "element_id": "FURN-012", "dx": -1.5, "dy": 0.0},
         ]
     )
     app.dependency_overrides[get_agnes_client] = lambda: agnes
@@ -218,7 +223,20 @@ def test_three_iteration_cap_invalid_proposal_and_terminal_quota_error(isolated_
 
     p_bad = client.post(f"/api/v1/findings/{f2_id}/propose")
     assert p_bad.status_code == 201
-    v_bad = client.post(f"/api/v1/proposals/{p_bad.json()['proposal_id']}/verify")
+    assert p_bad.json()["proposal"]["dx"] == -1.5
+
+    # The verifier still rejects invalid proposals if one is inserted outside
+    # the normal Agnes route (for example, by a stale client or direct API call).
+    invalid_id = str(uuid4())
+    invalid_proposal = ProposalAction(
+        action="move_element", element_id="FURN-012", dx=50.0, dy=0.0
+    )
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO proposals(proposal_id, finding_id, proposal_json, iteration) VALUES(?,?,?,?)",
+            (invalid_id, f2_id, invalid_proposal.model_dump_json(), 2),
+        )
+    v_bad = client.post(f"/api/v1/proposals/{invalid_id}/verify")
     assert v_bad.status_code == 422
     assert "INVALID_PROPOSAL" in v_bad.json()["detail"]
 
@@ -236,6 +254,52 @@ def test_three_iteration_cap_invalid_proposal_and_terminal_quota_error(isolated_
     assert p_quota.status_code == 502
     assert "secret-quota-key" not in p_quota.text
     assert RuleConfig().min_corridor_clearance_m == 1.2
+
+
+def test_out_of_bounds_agnes_proposal_is_corrected_before_it_is_saved(isolated_env):
+    client = TestClient(app)
+    project_id, finding_id, _ = _seed_project_with_c03(client)
+    seen_requests: list[dict] = []
+    app.dependency_overrides[get_agnes_client] = lambda: _mock_agnes(
+        [
+            {"action": "move_element", "element_id": "FURN-012", "dx": 0.0, "dy": -1.5},
+            {"action": "move_element", "element_id": "FURN-012", "dx": -1.5, "dy": 0.0},
+        ],
+        seen_requests,
+    )
+
+    response = client.post(f"/api/v1/findings/{finding_id}/propose")
+
+    assert response.status_code == 201, response.json()
+    assert response.json()["proposal"]["dx"] == -1.5
+    assert response.json()["proposal"]["dy"] == 0.0
+    assert response.json()["usage"]["total_tokens"] == 140
+    assert len(seen_requests) == 2
+    assert "geometry validator rejected" in seen_requests[1]["messages"][-1]["content"].lower()
+    assert len(client.get(f"/api/v1/projects/{project_id}/report").json()["proposals"]) == 1
+
+
+def test_ai_returns_manual_redesign_if_geometry_retry_is_still_invalid(isolated_env):
+    client = TestClient(app)
+    project_id, finding_id, _ = _seed_project_with_c03(client)
+    app.dependency_overrides[get_agnes_client] = lambda: _mock_agnes(
+        [
+            {"action": "move_element", "element_id": "FURN-012", "dx": 0.0, "dy": -1.5},
+            {"action": "move_element", "element_id": "FURN-012", "dx": 50.0, "dy": 0.0},
+        ]
+    )
+
+    response = client.post(f"/api/v1/findings/{finding_id}/propose")
+
+    assert response.status_code == 201, response.json()
+    assert response.json()["proposal"]["action"] == "flag_for_manual_redesign"
+    assert "in-bounds automatic change" in response.json()["proposal"]["reason"]
+    report = client.get(f"/api/v1/projects/{project_id}/report").json()
+    assert len(report["proposals"]) == 1
+    assert report["proposals"][0]["proposal"]["action"] == "flag_for_manual_redesign"
+    verify = client.post(f"/api/v1/proposals/{response.json()['proposal_id']}/verify")
+    assert verify.status_code == 422
+    assert "MANUAL_REDESIGN_REQUIRED" in verify.json()["detail"]
 
 
 def test_unverified_proposals_still_consume_the_three_iteration_limit(isolated_env):

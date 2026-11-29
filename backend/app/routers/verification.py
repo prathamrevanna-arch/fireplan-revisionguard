@@ -166,6 +166,51 @@ def propose_for_finding(
 
     try:
         agnes_resp = agnes_client.propose_fix(context)
+        apply_result = apply_proposal(layout, agnes_resp.proposal)
+        if not apply_result.valid:
+            first_usage = agnes_resp.usage
+            rejected_proposal = agnes_resp.proposal
+            validation_feedback = apply_result.error or "the proposed geometry was invalid"
+            agnes_resp = agnes_client.propose_fix(
+                context,
+                rejected_proposal=rejected_proposal,
+                validation_feedback=validation_feedback,
+            )
+            apply_result = apply_proposal(layout, agnes_resp.proposal)
+            combined_usage = dict(first_usage)
+            for key, value in agnes_resp.usage.items():
+                combined_usage[key] = combined_usage.get(key, 0) + value
+            if not apply_result.valid:
+                element_ids = {element.id for element in layout.elements}
+                fallback_target = (
+                    rejected_proposal.element_id
+                    if rejected_proposal.element_id in element_ids
+                    else next(
+                        (element_id for element_id in finding.affected_elements if element_id in element_ids),
+                        None,
+                    )
+                )
+                if fallback_target is None:
+                    raise AgnesResponseError(
+                        "Agnes could not identify a valid plan item for designer review."
+                    )
+                fallback = ProposalAction(
+                    action="flag_for_manual_redesign",
+                    element_id=fallback_target,
+                    reason=(
+                        "Agnes could not produce an in-bounds automatic change after one correction. "
+                        "Please review this item manually."
+                    ),
+                )
+                if not apply_proposal(layout, fallback).valid:
+                    raise AgnesResponseError(
+                        "Agnes could not create a safe change for designer review."
+                    )
+                agnes_resp = agnes_resp.model_copy(
+                    update={"proposal": fallback, "usage": combined_usage}
+                )
+            else:
+                agnes_resp = agnes_resp.model_copy(update={"usage": combined_usage})
     except AgnesResponseError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
     except AgnesTerminalError as exc:
