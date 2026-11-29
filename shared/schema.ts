@@ -67,6 +67,52 @@ export interface RuleFinding {
   layout_version_id: string;
 }
 
+export type VerificationStatus =
+  | "RESOLVED"
+  | "PARTIALLY_RESOLVED"
+  | "UNRESOLVED"
+  | "REGRESSION"
+  | "INVALID_PROPOSAL"
+  | "INDETERMINATE";
+
+export interface VerificationResult {
+  status: VerificationStatus;
+  target_finding_key: string;
+  before_fail_keys: string[];
+  after_fail_keys: string[];
+  new_fail_keys: string[];
+  indeterminate_keys: string[];
+  working_copy_version_id: string | null;
+  summary: string;
+}
+
+export type ProposalActionType =
+  | "move_element"
+  | "rotate_element"
+  | "remove_element"
+  | "widen_opening"
+  | "flag_for_manual_redesign";
+
+export interface ProposalAction {
+  action: ProposalActionType;
+  element_id: string;
+  dx?: number | null;
+  dy?: number | null;
+  angle_deg?: number | null;
+  target_width_m?: number | null;
+  reason?: string;
+}
+
+export type ApprovalDecision = "APPROVED" | "REJECTED";
+
+export interface ApprovalRecord {
+  approval_id: string;
+  verification_id: string;
+  decision: ApprovalDecision;
+  reviewer_note: string;
+  decided_at: string;
+}
+
 export type DiffStatus = "ADDED" | "REMOVED" | "MODIFIED" | "RELOCATED" | "UNCHANGED" | "UNCERTAIN";
 
 export interface DiffEntry {
@@ -84,4 +130,3 @@ export interface RevisionDiff {
   layout_b_version_id: string;
   changes: DiffEntry[];
 }
-

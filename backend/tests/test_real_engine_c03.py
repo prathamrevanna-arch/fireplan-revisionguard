@@ -1,0 +1,274 @@
+"""Integration tests using A's real rule engine on the C03 fixture.
+
+These tests import ``backend.app.engine.rules.run_all_rules`` directly
+(NOT ``backend.tests.mocks``) and exercise the applier + verifier pipeline
+against the actual deterministic rule engine.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app import db
+from backend.app.ai.agnes_client import AgnesClient
+from backend.app.engine.applier import apply_proposal
+from backend.app.engine.rules import run_all_rules
+from backend.app.engine.verifier import evaluate_verification
+from backend.app.main import app
+from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
+from backend.app.models.verification import ProposalAction
+from backend.app.routers.verification import get_agnes_client
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "fixtures" / "layouts"
+
+
+@pytest.fixture()
+def layout_a() -> LayoutDocument:
+    raw = (FIXTURES / "c03_vA.json").read_text(encoding="utf-8-sig")
+    return LayoutDocument.model_validate_json(raw)
+
+
+@pytest.fixture()
+def layout_b() -> LayoutDocument:
+    raw = (FIXTURES / "c03_vB.json").read_text(encoding="utf-8-sig")
+    return LayoutDocument.model_validate_json(raw)
+
+
+@pytest.fixture()
+def config() -> RuleConfig:
+    return RuleConfig()
+
+
+# ── 1. C03 vA passes all rules; vB fails CORRIDOR_CLEARANCE & EXIT_OBSTRUCTION
+
+def test_c03_va_passes_all_rules(layout_a: LayoutDocument, config: RuleConfig):
+    """Version A passes all current real-engine rules."""
+    original_json = layout_a.model_dump_json()
+    findings = run_all_rules(layout_a, config)
+    assert findings
+    assert all(f.status == "PASS" for f in findings), (
+        f"Expected all PASS on vA, got: {[(f.finding_key, f.status) for f in findings]}"
+    )
+    assert layout_a.model_dump_json() == original_json
+
+
+def test_c03_vb_baseline_failures(layout_b: LayoutDocument, config: RuleConfig):
+    """Version B already fails CORRIDOR_CLEARANCE:CORR-01 and EXIT_OBSTRUCTION:ROUTE-01:FURN-012."""
+    findings = run_all_rules(layout_b, config)
+    fail_keys = {f.finding_key for f in findings if f.status == "FAIL"}
+    assert "CORRIDOR_CLEARANCE:CORR-01" in fail_keys
+    assert "EXIT_OBSTRUCTION:ROUTE-01:FURN-012" in fail_keys
+
+    obstruction = next(
+        f for f in findings if f.finding_key == "EXIT_OBSTRUCTION:ROUTE-01:FURN-012"
+    )
+    assert obstruction.rule_id == "EXIT_OBSTRUCTION"
+    assert set(obstruction.affected_elements) == {"ROUTE-01", "FURN-012"}
+    assert obstruction.measured_value == 0.0
+
+
+# ── 2. Move FURN-012 to ROOM-02 → RESOLVED ──────────────────────────────
+
+def test_move_furn_to_room02_resolved(layout_b: LayoutDocument, config: RuleConfig):
+    """Moving FURN-012 to ROOM-02 (dx=+3) clears ROUTE-01 → RESOLVED."""
+    action = ProposalAction(
+        action="move_element", element_id="FURN-012", dx=3.0, dy=0.0
+    )
+    result = apply_proposal(layout_b, action)
+    assert result.valid
+    assert result.working_copy is not None
+
+    before = run_all_rules(layout_b, config)
+    after = run_all_rules(result.working_copy, config)
+
+    # Target finding must disappear from after-failures
+    before_fails = {f.finding_key for f in before if f.status == "FAIL"}
+    after_fails = {f.finding_key for f in after if f.status == "FAIL"}
+    assert "EXIT_OBSTRUCTION:ROUTE-01:FURN-012" in before_fails
+    assert "EXIT_OBSTRUCTION:ROUTE-01:FURN-012" not in after_fails
+
+    verification = evaluate_verification(
+        target_finding_key="EXIT_OBSTRUCTION:ROUTE-01:FURN-012",
+        before_findings=before,
+        after_findings=after,
+        working_copy_version_id=result.working_copy.layout_version_id,
+    )
+    assert verification.status == "RESOLVED"
+    assert not verification.new_fail_keys
+
+
+# ── 3. Move FURN-012 to block DOOR-01 in CORR-01 → REGRESSION ─────────────
+
+def test_move_furn_to_corridor_regression(layout_b: LayoutDocument, config: RuleConfig):
+    """Using vB's complete findings as before, blocking DOOR-01 (dx=-4) adds EXIT_REACHABILITY:ROOM-01 → REGRESSION."""
+    before = run_all_rules(layout_b, config)
+    before_fails = {f.finding_key for f in before if f.status == "FAIL"}
+
+    action = ProposalAction(
+        action="move_element", element_id="FURN-012", dx=-4.0, dy=0.0
+    )
+    result = apply_proposal(layout_b, action)
+    assert result.valid
+    assert result.working_copy is not None
+
+    after = run_all_rules(result.working_copy, config)
+    after_fails = {f.finding_key for f in after if f.status == "FAIL"}
+    assert "EXIT_REACHABILITY:ROOM-01" in (after_fails - before_fails)
+
+    verification = evaluate_verification(
+        target_finding_key="EXIT_OBSTRUCTION:ROUTE-01:FURN-012",
+        before_findings=before,
+        after_findings=after,
+        working_copy_version_id=result.working_copy.layout_version_id,
+    )
+    assert verification.status == "REGRESSION"
+    assert "EXIT_REACHABILITY:ROOM-01" in verification.new_fail_keys
+
+
+# ── 4. Source layout immutability ─────────────────────────────────────────
+
+def test_source_layout_immutability(
+    layout_a: LayoutDocument, layout_b: LayoutDocument, config: RuleConfig
+):
+    """Running the full pipeline must not mutate Version A or Version B."""
+    original_a_json = layout_a.model_dump_json()
+    original_b_json = layout_b.model_dump_json()
+
+    # Run rules on originals
+    run_all_rules(layout_a, config)
+    run_all_rules(layout_b, config)
+
+    # Apply proposal
+    action = ProposalAction(
+        action="move_element", element_id="FURN-012", dx=3.0, dy=0.0
+    )
+    result = apply_proposal(layout_b, action)
+    assert result.valid
+    assert result.working_copy is not None
+
+    # Run rules on working copy
+    run_all_rules(result.working_copy, config)
+
+    # Apply second proposal
+    action2 = ProposalAction(
+        action="move_element", element_id="FURN-012", dx=-4.0, dy=0.0
+    )
+    result2 = apply_proposal(layout_b, action2)
+    assert result2.valid
+    assert result2.working_copy is not None
+    run_all_rules(result2.working_copy, config)
+
+    # Originals must be byte-identical
+    assert layout_a.model_dump_json() == original_a_json
+    assert layout_b.model_dump_json() == original_b_json
+
+
+# ── 5. API route integration with real engine ─────────────────────────────
+
+def _mock_agnes(proposals: list[dict]) -> AgnesClient:
+    queue = list(proposals)
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        item = queue.pop(0)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"finish_reason": "stop", "message": {"content": json.dumps(item)}}
+                ],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
+            },
+        )
+
+    return AgnesClient(
+        api_key="test-key",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+
+@pytest.fixture()
+def isolated_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "real_engine.sqlite3")
+    db.init_db()
+    app.dependency_overrides.clear()
+    yield
+    app.dependency_overrides.clear()
+
+
+def test_api_route_with_real_engine(isolated_env):
+    """Full propose→verify loop with real rules (no get_rules_runner override)."""
+    client = TestClient(app)
+
+    # Seed project + layouts
+    proj = client.post("/api/v1/projects", json={"name": "Real Engine C03"}).json()
+    project_id = proj["project_id"]
+
+    layout_a = json.loads((FIXTURES / "c03_vA.json").read_text(encoding="utf-8-sig"))
+    layout_b_raw = (FIXTURES / "c03_vB.json").read_text(encoding="utf-8-sig")
+    layout_b = LayoutDocument.model_validate_json(layout_b_raw)
+
+    assert client.post(
+        f"/api/v1/projects/{project_id}/layouts", json={"layout": layout_a}
+    ).status_code == 201
+    assert client.post(
+        f"/api/v1/projects/{project_id}/layouts",
+        json={"layout": layout_b.model_dump(mode="json")},
+    ).status_code == 201
+
+    # Seed finding
+    finding = RuleFinding(
+        finding_id=uuid5(NAMESPACE_URL, "c03-real-engine"),
+        finding_key="EXIT_OBSTRUCTION:ROUTE-01:FURN-012",
+        rule_id="EXIT_OBSTRUCTION",
+        status="FAIL",
+        severity="CRITICAL",
+        affected_elements=["ROUTE-01", "FURN-012"],
+        measured_value=0.0,
+        required_value=0.0,
+        explanation="FURN-012 overlaps ROUTE-01.",
+        layout_version_id=layout_b.layout_version_id,
+    )
+    finding_id = str(finding.finding_id)
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO rule_findings(finding_id, finding_key, project_id, layout_version_id, finding_json) VALUES(?,?,?,?,?)",
+            (
+                finding_id,
+                finding.finding_key,
+                project_id,
+                layout_b.layout_version_id,
+                finding.model_dump_json(),
+            ),
+        )
+
+    # Only override Agnes (NOT rules_runner — real engine is the default now)
+    agnes = _mock_agnes(
+        [{"action": "move_element", "element_id": "FURN-012", "dx": 3.0, "dy": 0.0}]
+    )
+    app.dependency_overrides[get_agnes_client] = lambda: agnes
+
+    # Propose
+    prop_resp = client.post(f"/api/v1/findings/{finding_id}/propose")
+    assert prop_resp.status_code == 201
+    proposal_id = prop_resp.json()["proposal_id"]
+
+    # Verify (uses real run_all_rules)
+    ver_resp = client.post(f"/api/v1/proposals/{proposal_id}/verify")
+    assert ver_resp.status_code == 201
+    ver_body = ver_resp.json()
+    assert ver_body["verification"]["status"] == "RESOLVED"
+    assert ver_body["working_copy"]["version_label"] == "WORKING_COPY"
+
+    # Report includes both layout version IDs
+    report = client.get(f"/api/v1/projects/{project_id}/report")
+    assert report.status_code == 200
+    body = report.json()
+    assert body["layout_a_version_id"] == "fixture-c03-a"
+    assert body["layout_b_version_id"] == "fixture-c03-b"
