@@ -9,6 +9,7 @@ export interface ProposalPanelProps {
   activeVerification: VerifyResponse | null;
   proposeLoading: boolean;
   verifyLoading: boolean;
+  rejectedProposal: boolean;
   error: ApiError | null;
   onRequestProposal: () => void;
   onVerifyProposal: () => void;
@@ -18,7 +19,15 @@ export interface ProposalPanelProps {
 function formatActionParams(proposal: ProposeResponse["proposal"]): string {
   switch (proposal.action) {
     case "move_element":
-      return `Move it ${Math.hypot(proposal.dx ?? 0, proposal.dy ?? 0).toFixed(2)} m`;
+      {
+        const dx = proposal.dx ?? 0;
+        const dy = proposal.dy ?? 0;
+        const directions = [
+          Math.abs(dx) > 1e-4 ? `${Math.abs(dx).toFixed(2)} m ${dx > 0 ? "right" : "left"}` : "",
+          Math.abs(dy) > 1e-4 ? `${Math.abs(dy).toFixed(2)} m ${dy > 0 ? "up" : "down"}` : "",
+        ].filter(Boolean);
+        return `Move it ${directions.join(" and ") || "a small distance"}`;
+      }
     case "rotate_element":
       return `Turn it ${(proposal.angle_deg ?? 0).toFixed(1)}°`;
     case "widen_opening":
@@ -47,6 +56,7 @@ export function ProposalPanel({
   activeVerification,
   proposeLoading,
   verifyLoading,
+  rejectedProposal,
   error,
   onRequestProposal,
   onVerifyProposal,
@@ -61,7 +71,7 @@ export function ProposalPanel({
   const targetAlreadyResolved =
     isVerifiedForActive && activeVerification?.verification.status === "RESOLVED";
   const proposalNeedsVerification =
-    activeProposal !== null && !isVerifiedForActive && !isManualRedesign;
+    activeProposal !== null && !isVerifiedForActive && !isManualRedesign && !rejectedProposal;
   const iterationLimitReached =
     (activeProposal !== null && activeProposal.iteration >= 3) ||
     (activeVerification !== null && activeVerification.iteration >= 3);
@@ -133,12 +143,14 @@ export function ProposalPanel({
             >
               {iterationLimitReached
                 ? "Three suggestions tried"
+                : proposeLoading
+                ? "Getting a suggestion…"
+                : rejectedProposal
+                ? "Ask for a safer suggestion"
                 : proposalNeedsVerification
                 ? "Verify this proposal before revising"
                 : targetAlreadyResolved
                 ? "Issue cleared"
-                : proposeLoading
-                ? "Getting a suggestion…"
                 : activeProposal
                 ? "Ask for another suggestion"
                 : "Suggest a fix"}
@@ -187,7 +199,13 @@ export function ProposalPanel({
                   </div>
                 )}
 
-                {!isVerifiedForActive && !isManualRedesign && (
+                {rejectedProposal && (
+                  <p className="rg-muted-note">
+                    This suggestion was rejected and was not applied. Request a safer one below.
+                  </p>
+                )}
+
+                {!isVerifiedForActive && !isManualRedesign && !rejectedProposal && (
                   <button
                     type="button"
                     className="rg-verify-button rg-full-width"

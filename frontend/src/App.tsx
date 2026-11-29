@@ -122,6 +122,7 @@ export default function App() {
   const [approveLoading, setApproveLoading] = useState(false);
   const [proposeError, setProposeError] = useState<ApiError | null>(null);
   const [verifyError, setVerifyError] = useState<ApiError | null>(null);
+  const [rejectedProposalId, setRejectedProposalId] = useState<string | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [report, setReport] = useState<ProjectReportResponse | null>(null);
@@ -131,6 +132,7 @@ export default function App() {
     setActiveVerification(null);
     setProposeError(null);
     setVerifyError(null);
+    setRejectedProposalId(null);
   }
 
   function selectDefaultFinding(nextFindings: RuleFinding[]) {
@@ -304,6 +306,7 @@ export default function App() {
       const resp = await apiClient.proposeForFinding(selectedFinding.finding_id);
       setActiveProposal(resp);
       setActiveVerification(null);
+      setRejectedProposalId(null);
     } catch (caught) {
       setProposeError(toApiError(caught));
     } finally {
@@ -318,6 +321,7 @@ export default function App() {
     try {
       const resp = await apiClient.verifyProposal(activeProposal.proposal_id);
       setActiveVerification(resp);
+      setRejectedProposalId(null);
       const attempt: VerificationAttempt = {
         iteration: resp.iteration,
         actionSummary: `${activeProposal.proposal.action}(${activeProposal.proposal.element_id})`,
@@ -333,6 +337,13 @@ export default function App() {
       }));
     } catch (caught) {
       setVerifyError(toApiError(caught));
+      if (
+        caught instanceof ApiError &&
+        caught.status === 422 &&
+        /INVALID_PROPOSAL/i.test(caught.detail)
+      ) {
+        setRejectedProposalId(activeProposal.proposal_id);
+      }
     } finally {
       setVerifyLoading(false);
     }
@@ -435,7 +446,7 @@ export default function App() {
                 })}</ul>
               </section>
               <div className="decision-column">
-                <ProposalPanel selectedFinding={selectedFinding} activeProposal={activeProposal} activeVerification={activeVerification} proposeLoading={proposeLoading} verifyLoading={verifyLoading} error={proposeError} onRequestProposal={handleRequestProposal} onVerifyProposal={handleVerifyProposal} onClearError={() => setProposeError(null)} />
+                <ProposalPanel selectedFinding={selectedFinding} activeProposal={activeProposal} activeVerification={activeVerification} proposeLoading={proposeLoading} verifyLoading={verifyLoading} rejectedProposal={rejectedProposalId === activeProposal?.proposal_id} error={proposeError} onRequestProposal={handleRequestProposal} onVerifyProposal={handleVerifyProposal} onClearError={() => setProposeError(null)} />
                 <VerificationView activeVerification={activeVerification} history={currentHistory} approval={currentApproval} approveLoading={approveLoading} proposeLoading={proposeLoading} verifyError={verifyError} onReviseWithAgnes={handleRequestProposal} onApproveDecision={handleApproveDecision} onRetryVerify={handleVerifyProposal} />
               </div>
             </div>

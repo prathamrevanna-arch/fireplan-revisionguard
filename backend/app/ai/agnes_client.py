@@ -110,10 +110,17 @@ def _validate_action_usefulness(proposal: ProposalAction) -> None:
             raise ValueError("widen_opening target_width_m must be greater than 0")
 
 
-def _build_messages(context: ProposalContext) -> list[dict[str, str]]:
+def _build_messages(
+    context: ProposalContext,
+    rejected_proposal: ProposalAction | None = None,
+    validation_feedback: str | None = None,
+) -> list[dict[str, str]]:
     system_prompt = (
         "You are FirePlan RevisionGuard's proposal generator. "
         "Respond with a single valid JSON object matching ProposalAction and no extra text. "
+        "All coordinates and distances are in meters. In the plan coordinate frame, positive x is right and positive y is up. "
+        "The layout bounds are hard limits: the complete resulting geometry must remain inside them. "
+        "For a move, check every vertex after applying dx and dy. Make the explanation agree with the actual direction and values. "
         "Allowed actions: move_element (dx, dy), rotate_element (angle_deg), "
         "remove_element (only if movable=true), widen_opening (doors only, target_width_m), "
         "flag_for_manual_redesign. "
@@ -121,10 +128,30 @@ def _build_messages(context: ProposalContext) -> list[dict[str, str]]:
         "\"dy\": float|null, \"angle_deg\": float|null, \"target_width_m\": float|null, \"reason\": str}."
     )
     user_payload = context.model_dump(mode="json")
-    return [
+    messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": json.dumps(user_payload)},
     ]
+    if rejected_proposal is not None and validation_feedback:
+        messages.extend(
+            [
+                {
+                    "role": "assistant",
+                    "content": json.dumps(rejected_proposal.model_dump(mode="json")),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        "The deterministic geometry validator rejected that proposal: "
+                        f"{validation_feedback}. Return a different valid proposal. "
+                        "Keep the entire resulting geometry inside the layout bounds. "
+                        "Do not repeat the rejected action. If no safe automatic change fits, "
+                        "use flag_for_manual_redesign. Return only ProposalAction JSON."
+                    ),
+                },
+            ]
+        )
+    return messages
 
 
 class AgnesClient:
@@ -264,14 +291,20 @@ class AgnesClient:
 
         raise AgnesResponseError("Agnes response truncated.")
 
-    def propose_fix(self, context: ProposalContext) -> AgnesProposalResponse:
+    def propose_fix(
+        self,
+        context: ProposalContext,
+        *,
+        rejected_proposal: ProposalAction | None = None,
+        validation_feedback: str | None = None,
+    ) -> AgnesProposalResponse:
         """Request a schema-valid ProposalAction from Agnes 3.0 Flash."""
         if not self._api_key:
             raise AgnesTerminalError(
                 "AGNES_API_KEY is not configured; cannot call Agnes 3.0 Flash."
             )
 
-        messages = _build_messages(context)
+        messages = _build_messages(context, rejected_proposal, validation_feedback)
         owns_client = self._http_client is None
         client = self._http_client or httpx.Client(timeout=30.0)
 
