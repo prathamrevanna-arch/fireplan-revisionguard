@@ -236,3 +236,68 @@ def test_agnes_client_terminal_auth_and_quota_errors_and_redaction():
     with pytest.raises(AgnesTerminalError) as exc_info:
         auth_client.propose_fix(_sample_context())
     assert "super-secret-key" not in str(exc_info.value)
+
+
+def test_agnes_client_rejects_zero_displacement_and_repairs_or_falls_back():
+    calls = 0
+
+    def handler_repairs(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return _ok_response(
+                json.dumps(
+                    {
+                        "action": "move_element",
+                        "element_id": "FURN-012",
+                        "dx": 0.0,
+                        "dy": 0.0,
+                        "reason": "No-op zero move",
+                    }
+                )
+            )
+        return _ok_response(
+            json.dumps(
+                {
+                    "action": "move_element",
+                    "element_id": "FURN-012",
+                    "dx": 2.5,
+                    "dy": 0.0,
+                    "reason": "Repaired move",
+                }
+            )
+        )
+
+    client = AgnesClient(
+        api_key="secret-key-xyz",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler_repairs)),
+    )
+    res = client.propose_fix(_sample_context())
+    assert calls == 2
+    assert res.repair_attempted is True
+    assert res.proposal.action == "move_element"
+    assert res.proposal.dx == 2.5
+
+    # If repair also returns zero displacement, fall back to flag_for_manual_redesign
+    fallback_client = AgnesClient(
+        api_key="secret-key-xyz",
+        http_client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: _ok_response(
+                    json.dumps(
+                        {
+                            "action": "move_element",
+                            "element_id": "FURN-012",
+                            "dx": 0.0,
+                            "dy": 0.0,
+                            "reason": "Still zero",
+                        }
+                    )
+                )
+            )
+        ),
+    )
+    fb_res = fallback_client.propose_fix(_sample_context())
+    assert fb_res.repair_attempted is True
+    assert fb_res.proposal.action == "flag_for_manual_redesign"
+    assert fb_res.proposal.element_id == "FURN-012"

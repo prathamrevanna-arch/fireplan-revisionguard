@@ -131,6 +131,7 @@ def test_full_propose_verify_approve_report_loop_and_immutability(isolated_env):
     assert p2.json()["iteration"] == 2
     v2 = client.post(f"/api/v1/proposals/{p2.json()['proposal_id']}/verify")
     assert v2.status_code == 201
+    assert v2.json()["iteration"] == 2
     assert v2.json()["verification"]["status"] == "RESOLVED"
     ver2_id = v2.json()["verification_id"]
 
@@ -187,7 +188,7 @@ def test_three_iteration_cap_invalid_proposal_and_terminal_quota_error(isolated_
     # 4th propose is blocked by 3-iteration cap
     p4 = client.post(f"/api/v1/findings/{finding_id}/propose")
     assert p4.status_code == 422
-    assert "Maximum verification iterations (3)" in p4.json()["detail"]
+    assert "Maximum proposal iterations (3)" in p4.json()["detail"]
 
     # Seed a second finding to test invalid proposal 422 cleanly
     proj2 = client.post("/api/v1/projects", json={"name": "Invalid Prop"}).json()["project_id"]
@@ -235,3 +236,132 @@ def test_three_iteration_cap_invalid_proposal_and_terminal_quota_error(isolated_
     assert p_quota.status_code == 502
     assert "secret-quota-key" not in p_quota.text
     assert RuleConfig().min_corridor_clearance_m == 1.2
+
+
+def test_unverified_proposals_still_consume_the_three_iteration_limit(isolated_env):
+    client = TestClient(app)
+    _, finding_id, _ = _seed_project_with_c03(client)
+    app.dependency_overrides[get_agnes_client] = lambda: _mock_agnes(
+        [
+            {"action": "move_element", "element_id": "FURN-012", "dx": 0.2, "dy": 0.0},
+            {"action": "move_element", "element_id": "FURN-012", "dx": 0.3, "dy": 0.0},
+            {"action": "move_element", "element_id": "FURN-012", "dx": 0.4, "dy": 0.0},
+        ]
+    )
+
+    for expected_iteration in range(1, 4):
+        response = client.post(f"/api/v1/findings/{finding_id}/propose")
+        assert response.status_code == 201
+        assert response.json()["iteration"] == expected_iteration
+
+    blocked = client.post(f"/api/v1/findings/{finding_id}/propose")
+    assert blocked.status_code == 422
+    assert "Maximum proposal iterations (3)" in blocked.json()["detail"]
+
+
+def test_manual_redesign_fallback_is_not_sent_to_deterministic_verification(isolated_env):
+    client = TestClient(app)
+    project_id, finding_id, _ = _seed_project_with_c03(client)
+    app.dependency_overrides[get_agnes_client] = lambda: _mock_agnes(
+        [
+            {
+                "action": "flag_for_manual_redesign",
+                "element_id": "FURN-012",
+                "reason": "No safe automatic move found.",
+            }
+        ]
+    )
+
+    proposal = client.post(f"/api/v1/findings/{finding_id}/propose")
+    assert proposal.status_code == 201
+    verify = client.post(
+        f"/api/v1/proposals/{proposal.json()['proposal_id']}/verify"
+    )
+    assert verify.status_code == 422
+    assert "MANUAL_REDESIGN_REQUIRED" in verify.json()["detail"]
+
+    report = client.get(f"/api/v1/projects/{project_id}/report").json()
+    assert len(report["proposals"]) == 1
+    assert report["verifications"] == []
+
+
+def test_iteration_number_remains_correct_after_manual_redesign_fallback(isolated_env):
+    client = TestClient(app)
+    _, finding_id, _ = _seed_project_with_c03(client)
+    agnes = _mock_agnes(
+        [
+            {
+                "action": "flag_for_manual_redesign",
+                "element_id": "FURN-012",
+                "reason": "No safe automatic move found.",
+            },
+            {
+                "action": "move_element",
+                "element_id": "FURN-012",
+                "dx": 3.0,
+                "dy": 0.0,
+                "reason": "Move clear of the exit route.",
+            },
+        ]
+    )
+    app.dependency_overrides[get_agnes_client] = lambda: agnes
+    app.dependency_overrides[get_rules_runner] = lambda: mocks.run_all_rules
+
+    manual = client.post(f"/api/v1/findings/{finding_id}/propose")
+    assert manual.status_code == 201
+    assert manual.json()["iteration"] == 1
+    assert client.post(
+        f"/api/v1/proposals/{manual.json()['proposal_id']}/verify"
+    ).status_code == 422
+
+    revised = client.post(f"/api/v1/findings/{finding_id}/propose")
+    assert revised.status_code == 201
+    assert revised.json()["iteration"] == 2
+    verified = client.post(
+        f"/api/v1/proposals/{revised.json()['proposal_id']}/verify"
+    )
+    assert verified.status_code == 201, verified.json()
+    assert verified.json()["iteration"] == 2
+
+
+def test_approve_non_resolved_verification_requires_reviewer_note(isolated_env):
+    client = TestClient(app)
+    _, finding_id, _ = _seed_project_with_c03(client)
+    # Move FURN-012 into CORR-01 to trigger REGRESSION under mock rules
+    fake_agnes = _mock_agnes(
+        [
+            {
+                "action": "move_element",
+                "element_id": "FURN-012",
+                "dx": -3.0,
+                "dy": 0.0,
+                "reason": "Move into corridor",
+            }
+        ]
+    )
+    app.dependency_overrides[get_agnes_client] = lambda: fake_agnes
+    app.dependency_overrides[get_rules_runner] = lambda: mocks.run_all_rules
+
+    p = client.post(f"/api/v1/findings/{finding_id}/propose")
+    assert p.status_code == 201
+    v = client.post(f"/api/v1/proposals/{p.json()['proposal_id']}/verify")
+    assert v.status_code == 201
+    ver_id = v.json()["verification_id"]
+    assert v.json()["verification"]["status"] == "REGRESSION"
+
+    # Approving REGRESSION without reviewer_note fails with 422
+    empty_approve = client.post(
+        f"/api/v1/verifications/{ver_id}/approve",
+        json={"decision": "APPROVED", "reviewer_note": "   "},
+    )
+    assert empty_approve.status_code == 422
+    assert "reviewer_note is required" in empty_approve.json()["detail"]
+
+    # Approving with a valid reviewer_note succeeds
+    valid_approve = client.post(
+        f"/api/v1/verifications/{ver_id}/approve",
+        json={"decision": "APPROVED", "reviewer_note": "Accepted as temporary override"},
+    )
+    assert valid_approve.status_code == 201
+    assert valid_approve.json()["decision"] == "APPROVED"
+    assert valid_approve.json()["reviewer_note"] == "Accepted as temporary override"

@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import random
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
+from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.app.ai.context_builder import ProposalContext
@@ -90,6 +93,23 @@ def _extract_json_text(raw: str) -> str:
     return stripped
 
 
+def _validate_action_usefulness(proposal: ProposalAction) -> None:
+    """Validate that the proposal produces a genuine geometric change or is manual redesign."""
+    if proposal.action == "move_element":
+        dx = proposal.dx or 0.0
+        dy = proposal.dy or 0.0
+        if math.hypot(dx, dy) < 1e-4:
+            raise ValueError("move_element displacement (dx, dy) cannot be zero")
+    elif proposal.action == "rotate_element":
+        angle = proposal.angle_deg or 0.0
+        if abs(angle) < 1e-4:
+            raise ValueError("rotate_element angle_deg cannot be zero")
+    elif proposal.action == "widen_opening":
+        width = proposal.target_width_m or 0.0
+        if width <= 0:
+            raise ValueError("widen_opening target_width_m must be greater than 0")
+
+
 def _build_messages(context: ProposalContext) -> list[dict[str, str]]:
     system_prompt = (
         "You are FirePlan RevisionGuard's proposal generator. "
@@ -119,6 +139,12 @@ class AgnesClient:
         jitter_fn: Callable[[float, float], float] = random.uniform,
         confirmed_free_quota: bool = True,
     ) -> None:
+        if api_key is None and "AGNES_API_KEY" not in os.environ:
+            repo_root = Path(__file__).resolve().parents[3]
+            dotenv_path = repo_root / ".env"
+            if dotenv_path.exists():
+                load_dotenv(dotenv_path)
+
         self._api_key = (
             api_key if api_key is not None else os.environ.get("AGNES_API_KEY", "")
         ).strip()
@@ -262,6 +288,7 @@ class AgnesClient:
 
             try:
                 proposal = ProposalAction.model_validate_json(_extract_json_text(content))
+                _validate_action_usefulness(proposal)
             except (ValidationError, ValueError, json.JSONDecodeError) as first_err:
                 repair_attempted = True
                 repair_messages = [
@@ -270,9 +297,10 @@ class AgnesClient:
                     {
                         "role": "user",
                         "content": (
-                            "Your previous output was not valid ProposalAction JSON. "
+                            "Your previous output was not a valid or useful ProposalAction JSON. "
                             f"Validation error: {first_err}. "
-                            "Return ONLY one valid JSON object matching ProposalAction."
+                            "Return ONLY one valid JSON object matching ProposalAction with a non-zero change, "
+                            "or choose action 'flag_for_manual_redesign'."
                         ),
                     },
                 ]
@@ -286,10 +314,22 @@ class AgnesClient:
                     proposal = ProposalAction.model_validate_json(
                         _extract_json_text(repaired_content)
                     )
+                    _validate_action_usefulness(proposal)
                 except (ValidationError, ValueError, json.JSONDecodeError) as second_err:
-                    raise AgnesResponseError(
-                        f"Agnes output invalid after 1 repair retry: {second_err}"
-                    ) from second_err
+                    logger.warning(
+                        "Agnes repair failed (%s); falling back to flag_for_manual_redesign",
+                        second_err,
+                    )
+                    target_id = (
+                        context.target_finding.affected_elements[-1]
+                        if context.target_finding.affected_elements
+                        else "UNKNOWN"
+                    )
+                    proposal = ProposalAction(
+                        action="flag_for_manual_redesign",
+                        element_id=target_id,
+                        reason=f"Automated repair fallback after invalid proposal: {second_err}",
+                    )
         finally:
             if owns_client:
                 client.close()

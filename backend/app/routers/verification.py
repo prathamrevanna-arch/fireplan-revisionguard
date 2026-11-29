@@ -81,7 +81,7 @@ def get_rules_runner() -> RulesRunner:
     return run_all_rules
 
 
-def _load_prior_attempts(db, finding_id: str) -> tuple[list[PriorAttempt], int]:
+def _load_prior_attempts(db, finding_id: str) -> tuple[list[PriorAttempt], int, int]:
     rows = db.execute(
         """
         SELECT p.proposal_id, p.proposal_json, v.verification_json
@@ -111,7 +111,10 @@ def _load_prior_attempts(db, finding_id: str) -> tuple[list[PriorAttempt], int]:
                 new_fail_keys=verification.new_fail_keys,
             )
         )
-    return attempts, verified_count
+    proposal_count = db.execute(
+        "SELECT COUNT(*) FROM proposals WHERE finding_id = ?", (finding_id,)
+    ).fetchone()[0]
+    return attempts, verified_count, proposal_count
 
 
 @router.post("/findings/{finding_id}/propose", status_code=201, response_model=ProposeResponse)
@@ -140,12 +143,14 @@ def propose_for_finding(
         if project_row is None:
             raise HTTPException(404, "Project not found")
 
-        prior_attempts, verified_count = _load_prior_attempts(db, finding_id)
+        prior_attempts, _verified_count, proposal_count = _load_prior_attempts(
+            db, finding_id
+        )
 
-    if verified_count >= MAX_VERIFICATION_ITERATIONS:
+    if proposal_count >= MAX_VERIFICATION_ITERATIONS:
         raise HTTPException(
             422,
-            f"Maximum verification iterations ({MAX_VERIFICATION_ITERATIONS}) reached for this finding",
+            f"Maximum proposal iterations ({MAX_VERIFICATION_ITERATIONS}) reached for this finding",
         )
 
     finding = RuleFinding.model_validate_json(finding_row["finding_json"])
@@ -171,14 +176,19 @@ def propose_for_finding(
     proposal_id = str(uuid.uuid4())
     with connect() as db:
         db.execute(
-            "INSERT INTO proposals(proposal_id, finding_id, proposal_json) VALUES(?,?,?)",
-            (proposal_id, finding_id, agnes_resp.proposal.model_dump_json()),
+            "INSERT INTO proposals(proposal_id, finding_id, proposal_json, iteration) VALUES(?,?,?,?)",
+            (
+                proposal_id,
+                finding_id,
+                agnes_resp.proposal.model_dump_json(),
+                proposal_count + 1,
+            ),
         )
 
     return ProposeResponse(
         proposal_id=proposal_id,
         finding_id=finding_id,
-        iteration=verified_count + 1,
+        iteration=proposal_count + 1,
         proposal=agnes_resp.proposal,
         model=agnes_resp.model,
         usage=agnes_resp.usage,
@@ -219,7 +229,7 @@ def verify_saved_proposal(
         if project_row is None:
             raise HTTPException(404, "Project not found")
 
-        _, verified_count = _load_prior_attempts(db, finding_id)
+        _, verified_count, _ = _load_prior_attempts(db, finding_id)
 
     if verified_count >= MAX_VERIFICATION_ITERATIONS:
         raise HTTPException(
@@ -228,6 +238,14 @@ def verify_saved_proposal(
         )
 
     proposal = ProposalAction.model_validate_json(proposal_row["proposal_json"])
+    if proposal.action == "flag_for_manual_redesign":
+        raise HTTPException(
+            422,
+            detail=(
+                "MANUAL_REDESIGN_REQUIRED: this proposal contains no geometric action "
+                "and cannot be evaluated by the deterministic rule engine."
+            ),
+        )
     finding = RuleFinding.model_validate_json(finding_row["finding_json"])
     layout = LayoutDocument.model_validate_json(layout_row["layout_json"])
     rule_config = RuleConfig.model_validate_json(project_row["rule_config_json"])
@@ -266,7 +284,7 @@ def verify_saved_proposal(
         verification_id=verification_id,
         proposal_id=proposal_id,
         finding_id=finding_id,
-        iteration=verified_count + 1,
+        iteration=proposal_row["iteration"],
         verification=verification,
         working_copy=apply_result.working_copy,
         before_findings=before_findings,
@@ -278,23 +296,39 @@ def verify_saved_proposal(
 def approve_verification(ver_id: str, payload: ApprovalCreate):
     with connect() as db:
         ver_row = db.execute(
-            "SELECT 1 FROM verifications WHERE verification_id = ?", (ver_id,)
+            "SELECT verification_json FROM verifications WHERE verification_id = ?",
+            (ver_id,),
         ).fetchone()
         if ver_row is None:
             raise HTTPException(404, "Verification not found")
+
+        ver_data = json.loads(ver_row["verification_json"])
+        v_status = ver_data.get("verification", {}).get("status")
+        if (
+            payload.decision == "APPROVED"
+            and v_status != "RESOLVED"
+            and (not payload.reviewer_note or not payload.reviewer_note.strip())
+        ):
+            raise HTTPException(
+                422,
+                detail=(
+                    f"A non-empty reviewer_note is required when approving a verification "
+                    f"with status '{v_status}' (administrative override)."
+                ),
+            )
 
         approval_id = str(uuid.uuid4())
         decided_at = datetime.now(UTC).isoformat()
         db.execute(
             "INSERT INTO approvals(approval_id, verification_id, decision, reviewer_note, decided_at) VALUES(?,?,?,?,?)",
-            (approval_id, ver_id, payload.decision, payload.reviewer_note, decided_at),
+            (approval_id, ver_id, payload.decision, payload.reviewer_note.strip(), decided_at),
         )
 
     return ApprovalRecord(
         approval_id=approval_id,
         verification_id=ver_id,
         decision=payload.decision,
-        reviewer_note=payload.reviewer_note,
+        reviewer_note=payload.reviewer_note.strip(),
         decided_at=decided_at,
     )
 

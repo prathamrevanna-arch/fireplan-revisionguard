@@ -121,6 +121,11 @@ def apply_proposal(
                 return ApplyResult(valid=False, error=err)
             dx = _require_finite("dx", action.dx)
             dy = _require_finite("dy", action.dy)
+            if math.hypot(dx, dy) < 1e-4:
+                return ApplyResult(
+                    valid=False,
+                    error="move_element displacement (dx, dy) cannot be zero",
+                )
             moved = translate(to_shapely(target.geometry), xoff=dx, yoff=dy)
             target.geometry = from_shapely(moved)
 
@@ -128,6 +133,11 @@ def apply_proposal(
             if err := _has_extra_params(action, {"angle_deg"}):
                 return ApplyResult(valid=False, error=err)
             angle_deg = _require_finite("angle_deg", action.angle_deg)
+            if abs(angle_deg) < 1e-4:
+                return ApplyResult(
+                    valid=False,
+                    error="rotate_element angle_deg cannot be zero",
+                )
             rotated = rotate(
                 to_shapely(target.geometry),
                 angle_deg,

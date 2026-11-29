@@ -187,6 +187,20 @@ def test_applier_rejects_unknown_actions_and_invalid_parameters():
     )
     assert missing_el.valid is False
 
+    zero_move = apply_proposal(
+        layout,
+        {"action": "move_element", "element_id": "FURN-012", "dx": 0.0, "dy": 0.0},
+    )
+    assert zero_move.valid is False
+    assert "cannot be zero" in (zero_move.error or "")
+
+    zero_rotate = apply_proposal(
+        layout,
+        {"action": "rotate_element", "element_id": "FURN-012", "angle_deg": 0.0},
+    )
+    assert zero_rotate.valid is False
+    assert "cannot be zero" in (zero_rotate.error or "")
+
 
 def test_applier_rejects_geometry_validation_failure_out_of_bounds():
     layout = _load_c03_vb()
