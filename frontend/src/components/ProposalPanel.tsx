@@ -1,6 +1,7 @@
 import type { RuleFinding } from "@shared/schema";
 import type { ApiError, ProposeResponse, VerifyResponse } from "../api/client";
 import { StatusBadge } from "./StatusBadge";
+import { elementLabel, findingCopy, findingTitle, readableError } from "../utils/presentation";
 
 export interface ProposalPanelProps {
   selectedFinding: RuleFinding | null;
@@ -17,16 +18,27 @@ export interface ProposalPanelProps {
 function formatActionParams(proposal: ProposeResponse["proposal"]): string {
   switch (proposal.action) {
     case "move_element":
-      return `dx = ${(proposal.dx ?? 0).toFixed(3)} m, dy = ${(proposal.dy ?? 0).toFixed(3)} m`;
+      return `Move it ${Math.hypot(proposal.dx ?? 0, proposal.dy ?? 0).toFixed(2)} m`;
     case "rotate_element":
-      return `angle = ${(proposal.angle_deg ?? 0).toFixed(1)}°`;
+      return `Turn it ${(proposal.angle_deg ?? 0).toFixed(1)}°`;
     case "widen_opening":
-      return `target_width = ${(proposal.target_width_m ?? 0).toFixed(3)} m`;
+      return `Set the opening to ${((proposal.target_width_m ?? 0)).toFixed(2)} m wide`;
     case "remove_element":
-      return "remove movable element";
+      return "Remove this movable item";
     case "flag_for_manual_redesign":
-      return "manual redesign required";
+      return "Ask a designer to revise the plan";
   }
+}
+
+function actionLabel(action: ProposeResponse["proposal"]["action"]): string {
+  const labels: Record<ProposeResponse["proposal"]["action"], string> = {
+    move_element: "Move an item",
+    rotate_element: "Turn an item",
+    widen_opening: "Widen an opening",
+    remove_element: "Remove an item",
+    flag_for_manual_redesign: "Designer review needed",
+  };
+  return labels[action];
 }
 
 export function ProposalPanel({
@@ -55,38 +67,38 @@ export function ProposalPanel({
     (activeVerification !== null && activeVerification.iteration >= 3);
 
   return (
-    <section className="rg-panel" aria-label="AI Proposal Generator">
+    <section className="rg-panel" aria-label="Suggested change">
       <div className="rg-panel-header">
         <div>
-          <p className="eyebrow">Step 1 · Agnes 3.0 Flash</p>
-          <h2>AI Proposal</h2>
+          <p className="eyebrow">AI-ASSISTED OPTION</p>
+          <h2>Ask for a fix</h2>
         </div>
         {activeProposal && (
-          <span className="rg-mono-meta">Iter {activeProposal.iteration}/3</span>
+          <span className="rg-mono-meta">Suggestion {activeProposal.iteration} of 3</span>
         )}
       </div>
 
       <div className="rg-panel-body">
         {!selectedFinding ? (
           <p className="rg-muted-note">
-            Select a finding from the Rule Findings list below to request a fix proposal from Agnes.
+            Choose a safety issue first. We’ll ask the AI for a possible change, then check it separately.
           </p>
         ) : (
           <>
             <div className="rg-subcard">
               <div className="rg-row-between">
-                <span className="rg-mono-key">{selectedFinding.finding_key}</span>
+                <strong className="selected-issue-title">{findingTitle(selectedFinding)}</strong>
                 <StatusBadge status={selectedFinding.status} />
               </div>
-              <p className="rg-body-copy">{selectedFinding.explanation}</p>
+              <p className="rg-body-copy">{findingCopy(selectedFinding)}</p>
             </div>
 
             {error && (
               <div role="alert" className="rg-alert rg-alert-error">
                 <div className="rg-alert-title">
-                  Request Failed (HTTP {error.status || "Network"})
+                  We couldn’t get a suggestion
                 </div>
-                <p>{error.detail}</p>
+                <p>{readableError(error.detail)}</p>
                 <div className="rg-alert-actions">
                   {error.retryable && (
                     <button
@@ -101,7 +113,7 @@ export function ProposalPanel({
                     </button>
                   )}
                   <button type="button" className="rg-link-button" onClick={onClearError}>
-                    Dismiss
+                    Close
                   </button>
                 </div>
               </div>
@@ -120,16 +132,16 @@ export function ProposalPanel({
               onClick={onRequestProposal}
             >
               {iterationLimitReached
-                ? "Iteration limit reached (3/3)"
+                ? "Three suggestions tried"
                 : proposalNeedsVerification
                 ? "Verify this proposal before revising"
                 : targetAlreadyResolved
-                ? "Finding resolved — no further proposal needed"
+                ? "Issue cleared"
                 : proposeLoading
-                ? "Requesting Proposal from Agnes…"
+                ? "Getting a suggestion…"
                 : activeProposal
-                ? "Request Revised Proposal"
-                : "Propose Fix with Agnes"}
+                ? "Ask for another suggestion"
+                : "Suggest a fix"}
             </button>
 
             {activeProposal && (
@@ -138,21 +150,21 @@ export function ProposalPanel({
                   {!isVerifiedForActive ? (
                     <StatusBadge status="AI_UNVERIFIED" />
                   ) : (
-                    <span className="rg-mono-meta">Proposal Evaluated</span>
+                    <span className="rg-mono-meta">Checked against the rules</span>
                   )}
                   <span className="rg-mono-meta">
-                    {activeProposal.model} · {activeProposal.cost_status}
+            AI suggestion · check before approval
                   </span>
                 </div>
 
                 <dl className="rg-kv-list">
                   <div>
-                    <dt>Action</dt>
-                    <dd>{activeProposal.proposal.action}</dd>
+                    <dt>Suggested change</dt>
+                    <dd>{actionLabel(activeProposal.proposal.action)}</dd>
                   </div>
                   <div>
-                    <dt>Target Element</dt>
-                    <dd>{activeProposal.proposal.element_id}</dd>
+                    <dt>Plan item</dt>
+                    <dd>{elementLabel(activeProposal.proposal.element_id)}</dd>
                   </div>
                   <div>
                     <dt>Parameters</dt>
@@ -162,16 +174,15 @@ export function ProposalPanel({
 
                 {activeProposal.proposal.reason && (
                   <p className="rg-body-copy">
-                    <strong>Rationale:</strong> {activeProposal.proposal.reason}
+                      <strong>Why this may help:</strong> {activeProposal.proposal.reason.replace(/\b(?:DOOR|CORR|ROOM|EXIT|ROUTE|FURN|EQUIP|WALL)-\d+\b/gi, (id) => elementLabel(id))}
                   </p>
                 )}
 
                 {isManualRedesign && (
                   <div role="status" className="rg-alert rg-alert-warn">
-                    <div className="rg-alert-title">Manual redesign required</div>
+                    <div className="rg-alert-title">This needs a designer</div>
                     <p>
-                      Agnes did not provide a geometric change. This action cannot be verified by the
-                      deterministic engine. Request another proposal or revise the plan manually.
+                      The AI could not suggest a change the safety checks can apply. Ask again or update the plan yourself.
                     </p>
                   </div>
                 )}
@@ -183,9 +194,9 @@ export function ProposalPanel({
                     disabled={verifyLoading || proposeLoading}
                     onClick={onVerifyProposal}
                   >
-                    {verifyLoading
-                      ? "Running Deterministic Verification…"
-                      : "Verify with Deterministic Engine"}
+                      {verifyLoading
+                      ? "Checking the change…"
+                      : "Check this suggestion"}
                   </button>
                 )}
               </div>

@@ -47,11 +47,11 @@ describe("DXF import flow", () => {
     const user = userEvent.setup();
     render(<DxfImportPanel onImported={onImported} />);
 
-    await user.upload(screen.getByLabelText("Choose .dxf file"), new File(["drawing"], "plan.dxf"));
-    await user.click(screen.getByRole("button", { name: "Inspect drawing" }));
+    await user.upload(screen.getByLabelText("Choose a .dxf file"), new File(["drawing"], "plan.dxf"));
+    await user.click(screen.getByRole("button", { name: "Read drawing layers" }));
     expect(await screen.findByText("ROOMS")).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Map layer ROOMS"), "room");
-    await user.click(screen.getByRole("button", { name: "Import and check plan" }));
+    await user.click(screen.getByRole("button", { name: "Import and run checks" }));
 
     await waitFor(() => expect(onImported).toHaveBeenCalledWith("project-1", sampleLayout, [], []));
     expect(fetchMock).toHaveBeenCalledTimes(4);

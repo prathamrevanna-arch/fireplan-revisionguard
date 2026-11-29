@@ -34,16 +34,16 @@ describe("DiffList", () => {
     const onSelectChange = vi.fn();
     render(<DiffList diff={diff} onSelectChange={onSelectChange} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /MODIFIED.*FURN-012/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Changed.*Furniture 12/i }));
 
     expect(onSelectChange).toHaveBeenCalledWith(diff.changes[0]);
-    expect(screen.getByText(/Matched by stable ID/)).toBeInTheDocument();
+    expect(screen.getByText("Its shape or details changed.")).toBeInTheDocument();
   });
 
   it("shows the candidate IDs for an uncertain match", () => {
     const { container } = render(<DiffList diff={diff} />);
 
-    expect(container.querySelector(".diff-list-candidates")).toHaveTextContent("Possible matches: DOOR-01, DOOR-02");
-    expect(screen.getByText("61% confidence")).toBeInTheDocument();
+    expect(container.querySelector(".diff-list-candidates")).toHaveTextContent("Possible matches: Door 1, Door 2 · 61% likely");
+    expect(screen.getByText("Possible match")).toBeInTheDocument();
   });
 });

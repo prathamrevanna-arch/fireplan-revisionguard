@@ -52,10 +52,10 @@ describe("FloorPlanViewer", () => {
       />,
     );
 
-    const currentPath = container.querySelector('[aria-label="Current plan B"] path');
+    const currentPath = container.querySelector('[aria-label="Current plan"] path');
     const proposalPath = container.querySelector('[aria-label="Proposed overlay"] path');
-    expect(currentPath).toHaveAttribute("stroke", "#f97316");
-    expect(proposalPath).toHaveAttribute("stroke", "#c026d3");
+    expect(currentPath).toHaveAttribute("stroke", "#946f4c");
+    expect(proposalPath).toHaveAttribute("stroke", "#8a6987");
     expect(proposalPath).toHaveAttribute("stroke-dasharray", "0.18 0.11");
   });
 
@@ -79,9 +79,9 @@ describe("FloorPlanViewer", () => {
       <FloorPlanViewer layoutA={layout("a", "A", item)} layoutB={layout("b", "B", item)} diff={diff} findings={[finding]} selectedChange={change} />,
     );
 
-    const currentPaths = container.querySelectorAll('[aria-label="Current plan B"] path');
-    expect(currentPaths[0]).toHaveAttribute("stroke", "#f97316");
-    expect(currentPaths[1]).toHaveAttribute("stroke", "#dc2626");
-    expect(container.querySelector('[aria-label="Rule finding locations"] circle')).toBeInTheDocument();
+    const currentPaths = container.querySelectorAll('[aria-label="Current plan"] path');
+    expect(currentPaths[0]).toHaveAttribute("stroke", "#946f4c");
+    expect(currentPaths[1]).toHaveAttribute("stroke", "#a34f4b");
+    expect(container.querySelector('[aria-label="Safety issue locations"] circle')).toBeInTheDocument();
   });
 });
