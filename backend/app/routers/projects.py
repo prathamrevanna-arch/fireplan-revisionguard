@@ -1,16 +1,30 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from pydantic import BaseModel, Field, field_validator
 
 from backend.app.db import connect
 from backend.app.engine.geometry import GeometryValidationError, validate_geometry
-from backend.app.models.layout import LayoutDocument, RuleConfig
+from backend.app.importers.dxf_importer import (
+    MAX_DXF_BYTES,
+    DxfImportError,
+    StagedDxfError,
+    StagedDxfExpired,
+    StagedDxfProjectMismatch,
+    discard_staged_dxf,
+    get_staged_dxf,
+    import_staged_dxf,
+    stage_dxf,
+)
+from backend.app.models.layout import ElementType, LayoutDocument, RuleConfig
 
 router = APIRouter()
 
@@ -22,6 +36,32 @@ class ProjectCreate(BaseModel):
 
 class LayoutUpload(BaseModel):
     layout: LayoutDocument
+
+
+class DxfImportRequest(BaseModel):
+    temp_file_id: uuid.UUID
+    version_label: Literal["A", "B"]
+    unit_scale: float | None = Field(
+        default=None,
+        gt=0,
+        le=1_000_000,
+        description="Meters per drawing unit; omit to use a recognized DXF $INSUNITS value.",
+    )
+    layer_map: dict[str, ElementType]
+
+    @field_validator("unit_scale")
+    @classmethod
+    def unit_scale_is_finite(cls, value: float | None) -> float | None:
+        if value is not None and not math.isfinite(value):
+            raise ValueError("unit_scale must be finite")
+        return value
+
+    @field_validator("layer_map")
+    @classmethod
+    def layer_names_are_nonempty(cls, value: dict[str, ElementType]) -> dict[str, ElementType]:
+        if any(not name.strip() for name in value):
+            raise ValueError("layer_map keys must be non-empty DXF layer names")
+        return value
 
 
 @router.post("/projects", status_code=201)
@@ -97,5 +137,76 @@ def upload_layout(project_id: str, payload: LayoutUpload):
         "layout_version_id": normalized.layout_version_id,
         "version_label": normalized.version_label,
         "warnings": warnings,
+    }
+
+
+@router.post("/projects/{project_id}/layouts/dxf/inspect")
+def inspect_dxf_upload(project_id: str, file: Annotated[UploadFile, File()]):
+    get_project(project_id)
+    filename = Path(file.filename or "").name
+    try:
+        if not filename or Path(filename).suffix.lower() != ".dxf":
+            raise HTTPException(415, "Upload a .dxf file.")
+        # FastAPI runs sync upload handlers in its thread pool. UploadFile is already
+        # spooled to disk/memory, so a synchronous read avoids blocking the event loop.
+        content = file.file.read(MAX_DXF_BYTES + 1)
+        if len(content) > MAX_DXF_BYTES:
+            raise HTTPException(413, f"DXF uploads are limited to {MAX_DXF_BYTES // (1024 * 1024)} MiB.")
+        temp_file_id, inspection, expires_at = stage_dxf(project_id, filename, content)
+    except DxfImportError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    finally:
+        file.file.close()
+    return {
+        **inspection,
+        "temp_file_id": temp_file_id,
+        "expires_at": expires_at.isoformat(),
+    }
+
+
+@router.post("/projects/{project_id}/layouts/dxf/import", status_code=201)
+def import_dxf_upload(project_id: str, payload: DxfImportRequest):
+    get_project(project_id)
+    try:
+        staged = get_staged_dxf(str(payload.temp_file_id), project_id)
+        layout, warnings, applied_scale = import_staged_dxf(
+            staged,
+            version_label=payload.version_label,
+            unit_scale=payload.unit_scale,
+            layer_map=payload.layer_map,
+        )
+        normalized, geometry_warnings = validate_geometry(layout)
+    except StagedDxfProjectMismatch as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    except StagedDxfExpired as exc:
+        raise HTTPException(410, detail=str(exc)) from exc
+    except StagedDxfError as exc:
+        raise HTTPException(410, detail=str(exc)) from exc
+    except DxfImportError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    except (GeometryValidationError, ValueError) as exc:
+        raise HTTPException(422, detail=f"Imported DXF geometry is invalid: {exc}") from exc
+
+    try:
+        with connect() as connection:
+            connection.execute(
+                "INSERT INTO layout_versions VALUES(?,?,?,?,CURRENT_TIMESTAMP)",
+                (
+                    normalized.layout_version_id,
+                    project_id,
+                    normalized.version_label,
+                    normalized.model_dump_json(),
+                ),
+            )
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, "This layout version could not be saved.") from exc
+    discard_staged_dxf(str(payload.temp_file_id))
+    all_warnings = list(dict.fromkeys([*warnings, *geometry_warnings]))
+    return {
+        "layout_version_id": normalized.layout_version_id,
+        "version_label": normalized.version_label,
+        "unit_scale_m_per_drawing_unit": applied_scale,
+        "layout": normalized.model_dump(mode="json"),
+        "warnings": all_warnings,
     }
 
