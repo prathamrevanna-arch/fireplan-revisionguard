@@ -5,6 +5,7 @@ import { defineConfig } from "vitest/config";
 
 const sharedDirectory = fileURLToPath(new URL("../shared", import.meta.url));
 const fixturesDirectory = fileURLToPath(new URL("../fixtures/layouts", import.meta.url));
+const apiProxyTarget = process.env.SAFEREV_API_PROXY_TARGET ?? "http://127.0.0.1:8000";
 
 export default defineConfig({
   plugins: [react()],
@@ -17,7 +18,7 @@ export default defineConfig({
   server: {
     host: "127.0.0.1",
     proxy: {
-      "/api": "http://127.0.0.1:8000",
+      "/api": apiProxyTarget,
     },
   },
   test: {

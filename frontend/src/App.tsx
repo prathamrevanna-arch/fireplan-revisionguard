@@ -24,6 +24,7 @@ import { AuditReportModal } from "./components/AuditReportModal";
 import { DiffList } from "./components/DiffList";
 import { DxfImportPanel } from "./components/DxfImportPanel";
 import { FloorPlanViewer } from "./components/FloorPlanViewer";
+import { HomePage } from "./components/HomePage";
 import { ProjectSetupModal } from "./components/ProjectSetupModal";
 import { ProposalPanel } from "./components/ProposalPanel";
 import {
@@ -99,6 +100,7 @@ function toApiError(caught: unknown): ApiError {
 }
 
 export default function App() {
+  const [showHome, setShowHome] = useState(true);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [layoutA, setLayoutA] = useState<LayoutDocument | null>(null);
   const [layoutB, setLayoutB] = useState<LayoutDocument | null>(null);
@@ -395,10 +397,23 @@ export default function App() {
     ? approvalByVerification[activeVerification.verification_id] ?? null
     : null;
 
+  if (showHome) {
+    return (
+      <HomePage
+        onGetStarted={() => setShowHome(false)}
+        onTrySample={() => {
+          setShowHome(false);
+          void loadC03();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="workspace-shell">
       <aside className="workspace-rail" aria-label="Main navigation">
-        <div className="rail-brand"><span className="rail-mark">F</span><span>FIREPLAN<small>REVISION GUARD</small></span></div>
+        <div className="rail-brand"><span className="rail-mark">S</span><span>SAFEREV<small>PLAN REVIEW</small></span></div>
+        <button className="rail-link" type="button" aria-label="SafeRev home" title="SafeRev home" onClick={() => setShowHome(true)}><span className="rail-icon">⌂</span> Home</button>
         <p className="rail-caption">WORKSPACE</p>
         <button className="rail-link rail-link-active" type="button" aria-label="Plan review" title="Plan review" aria-current="page" onClick={() => setImportOpen(false)}><span className="rail-icon">▦</span> Plan review</button>
         <button className={`rail-link${importOpen ? " rail-link-active" : ""}`} type="button" aria-label="Import plans" title="Import plans" onClick={() => setImportOpen((open) => !open)}><span className="rail-icon">↥</span> Import plans</button>

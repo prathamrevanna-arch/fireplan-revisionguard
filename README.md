@@ -1,5 +1,16 @@
-# fireplan-revisionguard
-Revision-aware fire safety floor plan review with deterministic geometry checks, AI-assisted correction proposals, and regression verification.
+# SafeRev
+Compare building plan revisions, understand safety checks, and review suggested changes in one clear workspace.
+
+## First run
+
+From the repository root, create a private local environment file:
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+```
+
+Set `AGNES_API_KEY` in `.env` to the key issued for your account if you want to use AI suggestions. Keep that file local; Git ignores it. The workspace, C03 sample, comparisons, and deterministic safety checks run without an Agnes key, but requesting an AI suggestion needs a valid key.
 
 ## Run the C03 viewer locally
 
