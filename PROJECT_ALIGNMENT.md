@@ -2,7 +2,7 @@ Here is the **complete, locked agreement and execution plan** formatted so you c
 
 ### Part A: Copy-Paste Reference for ChatGPT (`PROJECT_ALIGNMENT.md` Summary)
 
-> **Project:** FirePlan RevisionGuard (CODERED ’26 — Agnes AI Track)
+> **Project:** SafeRev (CODERED ’26 — Agnes AI Track)
 >
 > **Core Principle:** AI proposes → Deterministic engine verifies → AI revises on regression → Human approves. Agnes never judges its own geometry and never mutates Version A or Version B.
 >

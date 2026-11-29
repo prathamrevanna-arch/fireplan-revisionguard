@@ -115,7 +115,7 @@ def _build_messages(
     validation_feedback: str | None = None,
 ) -> list[dict[str, str]]:
     system_prompt = (
-        "You are FirePlan RevisionGuard's proposal generator. "
+        "You are SafeRev's proposal generator. "
         "Respond with a single valid JSON object matching ProposalAction and no extra text. "
         "All coordinates and distances are in meters. In the plan coordinate frame, positive x is right and positive y is up. "
         "The layout bounds are hard limits: the complete resulting geometry must remain inside them. "
