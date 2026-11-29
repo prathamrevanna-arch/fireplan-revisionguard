@@ -4,8 +4,6 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-
 from backend.app import db
 from backend.app.ai.agnes_client import AgnesClient
 from backend.app.main import app
@@ -13,6 +11,7 @@ from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
 from backend.app.models.verification import ProposalAction
 from backend.app.routers.verification import get_agnes_client, get_rules_runner
 from backend.tests import mocks
+from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures" / "layouts"

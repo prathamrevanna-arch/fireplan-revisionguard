@@ -11,11 +11,10 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-
 from backend.app.ai.context_builder import ProposalContext
 from backend.app.models.verification import ProposalAction
+from dotenv import load_dotenv
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 logger = logging.getLogger(__name__)
 

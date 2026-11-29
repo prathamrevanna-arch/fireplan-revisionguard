@@ -5,9 +5,6 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
-
 from backend.app.ai.agnes_client import (
     AgnesClient,
     AgnesResponseError,
@@ -24,6 +21,8 @@ from backend.app.engine.applier import apply_proposal
 from backend.app.engine.verifier import RulesRunner, evaluate_verification
 from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
 from backend.app.models.verification import ProposalAction, VerificationResult
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter()
 MAX_VERIFICATION_ITERATIONS = MAX_PRIOR_ATTEMPTS
