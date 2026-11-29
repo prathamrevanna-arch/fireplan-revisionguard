@@ -9,6 +9,7 @@ import type {
   RevisionDiff,
   RuleFinding,
 } from "@shared/schema";
+import { layoutElementLabel } from "../utils/presentation";
 
 export interface FloorPlanViewerProps {
   layoutA: LayoutDocument;
@@ -32,23 +33,23 @@ interface Camera {
 type Extent = [number, number, number, number];
 
 const COLORS: Record<string, string> = {
-  wall: "#475569",
-  room: "#94a3b8",
-  corridor: "#38bdf8",
-  door: "#f59e0b",
-  furniture: "#a78bfa",
-  equipment: "#c084fc",
-  exit: "#22c55e",
-  exit_route: "#34d399",
+  wall: "#66716b",
+  room: "#aeb9b3",
+  corridor: "#789a8e",
+  door: "#aa906c",
+  furniture: "#7b8b9d",
+  equipment: "#95879b",
+  exit: "#72917a",
+  exit_route: "#92aa9c",
 };
 
 const STATUS_COLORS: Record<string, string> = {
-  ADDED: "#16a34a",
-  REMOVED: "#dc2626",
-  MODIFIED: "#d97706",
-  RELOCATED: "#2563eb",
-  UNCHANGED: "#64748b",
-  UNCERTAIN: "#9333ea",
+  ADDED: "#5c7e62",
+  REMOVED: "#9b5857",
+  MODIFIED: "#a07944",
+  RELOCATED: "#5d7792",
+  UNCHANGED: "#64756e",
+  UNCERTAIN: "#7b6886",
 };
 
 function geometryExtent(element: LayoutElement): Extent {
@@ -126,8 +127,8 @@ function ElementShape({
   const base = COLORS[element.type] ?? "#64748b";
   const isProposal = version === "proposal";
   const isGhost = version === "A";
-  const stroke = issue ? "#dc2626" : isProposal ? "#c026d3" : selected ? "#f97316" : base;
-  const fill = isProposal ? "#e879f9" : base;
+  const stroke = issue ? "#a34f4b" : isProposal ? "#8a6987" : selected ? "#946f4c" : base;
+  const fill = isProposal ? "#b392ad" : base;
   const common = {
     stroke,
     strokeWidth: selected || issue ? 0.09 : 0.045,
@@ -145,9 +146,9 @@ function ElementShape({
     const [cx, cy] = project(element.geometry.coordinates);
     return (
       <g onClick={onSelect} style={{ cursor: onSelect ? "pointer" : undefined }}>
-        {selected && issue && <circle cx={cx} cy={cy} r={0.21} fill="none" stroke="#f97316" strokeWidth={0.12} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
+        {selected && issue && <circle cx={cx} cy={cy} r={0.21} fill="none" stroke="#946f4c" strokeWidth={0.12} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
         <circle cx={cx} cy={cy} r={0.13} fill={fill} stroke={stroke} strokeWidth={0.05} vectorEffect="non-scaling-stroke" />
-        {version !== "A" && <text x={cx + 0.18} y={cy - 0.12} className="fpv-label">{element.id}</text>}
+        {version !== "A" && <text x={cx + 0.18} y={cy - 0.12} className="fpv-label">{layoutElementLabel(element)}</text>}
       </g>
     );
   }
@@ -155,7 +156,7 @@ function ElementShape({
   const path = shapePath(element, project);
   return (
     <g onClick={onSelect} style={{ cursor: onSelect ? "pointer" : undefined }}>
-      {selected && issue && <path d={path} fill="none" stroke="#f97316" strokeWidth={0.14} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
+      {selected && issue && <path d={path} fill="none" stroke="#946f4c" strokeWidth={0.14} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
       <path d={path} {...common} />
       {version !== "A" && (
         <text
@@ -163,7 +164,7 @@ function ElementShape({
           y={project(representativePoint(element))[1]}
           className="fpv-label"
         >
-          {element.id}
+          {layoutElementLabel(element)}
         </text>
       )}
     </g>
@@ -285,10 +286,10 @@ export function FloorPlanViewer({
       `}</style>
       <div className="fpv-toolbar">
         <div className="fpv-versions" aria-label="Compared plan versions">
-          <span className="fpv-version fpv-version-a">A · {layoutA.version_label}</span>
+          <span className="fpv-version fpv-version-a">Earlier plan</span>
           <span aria-hidden="true">→</span>
-          <span className="fpv-version fpv-version-b">B · {layoutB.version_label}</span>
-          {proposedOverlay.length > 0 && <span className="fpv-version" style={{ background: "#fae8ff", color: "#a21caf" }}>Proposed · {proposedOverlay.length}</span>}
+          <span className="fpv-version fpv-version-b">Current plan</span>
+          {proposedOverlay.length > 0 && <span className="fpv-version fpv-version-proposal">Suggested position</span>}
         </div>
         <div className="fpv-controls" aria-label="Viewer controls">
           <button type="button" onClick={() => zoom(0.8)} aria-label="Zoom in">＋</button>
@@ -301,7 +302,7 @@ export function FloorPlanViewer({
         className="fpv-canvas"
         viewBox={`${visibleCamera.x} ${visibleCamera.y} ${visibleCamera.width} ${visibleCamera.height}`}
         role="img"
-        aria-label={`Version ${layoutA.version_label} shown as a faded outline, Version ${layoutB.version_label} shown in color. Scroll to zoom and drag to pan.`}
+        aria-label="Earlier plan shown as an outline and current plan shown in color. Scroll to zoom and drag to move around."
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -309,15 +310,15 @@ export function FloorPlanViewer({
         onPointerCancel={handlePointerUp}
         style={{ cursor: dragging ? "grabbing" : "grab" }}
       >
-        <title>Floor plan revisions</title>
-        <desc>Compare the earlier plan, current plan, safety findings, and optional proposed geometry.</desc>
-        <g aria-label={`Earlier plan ${layoutA.version_label}`}>
+        <title>Plan comparison</title>
+        <desc>Earlier plan, current plan, safety issues, and any suggested position.</desc>
+        <g aria-label="Earlier plan">
           {layoutA.elements.map((element) => (
             <ElementShape key={`a:${element.id}`} element={element} project={project} version="A"
               selected={selectedIds.has(element.id)} issue={issueIds.has(element.id)} onSelect={() => selectElement(element)} />
           ))}
         </g>
-        <g aria-label={`Current plan ${layoutB.version_label}`}>
+        <g aria-label="Current plan">
           {layoutB.elements.map((element) => (
             <ElementShape key={`b:${element.id}`} element={element} project={project} version="B"
               selected={selectedIds.has(element.id)} issue={issueIds.has(element.id)} onSelect={() => selectElement(element)} />
@@ -329,19 +330,19 @@ export function FloorPlanViewer({
               selected={false} issue={false} />
           ))}
         </g>
-        <g aria-label="Rule finding locations" pointerEvents="none">
+        <g aria-label="Safety issue locations" pointerEvents="none">
           {findings.filter((finding) => finding.status === "FAIL" && finding.pinch_point).map((finding) => {
             const [cx, cy] = project(finding.pinch_point as Point2D);
-            return <g key={finding.finding_key}><circle cx={cx} cy={cy} r={0.18} fill="#ef4444" fillOpacity={0.25} stroke="#b91c1c" strokeWidth={0.06} vectorEffect="non-scaling-stroke" /><circle cx={cx} cy={cy} r={0.045} fill="#b91c1c" /></g>;
+            return <g key={finding.finding_key}><circle cx={cx} cy={cy} r={0.18} fill="#c88b84" fillOpacity={0.25} stroke="#a34f4b" strokeWidth={0.06} vectorEffect="non-scaling-stroke" /><circle cx={cx} cy={cy} r={0.045} fill="#a34f4b" /></g>;
           })}
         </g>
       </svg>
       <div className="fpv-legend" aria-label="Map legend">
-        <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#64748b", borderStyle: "dashed" }} /> Earlier plan</span>
-        <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#2563eb" }} /> Current plan</span>
-        <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#c026d3", borderStyle: "dashed" }} /> Proposed geometry</span>
-        <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#dc2626" }} /> Failed check</span>
-        <span className="fpv-note">Drag to pan · scroll to zoom · select a change to highlight it</span>
+        <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#9da89e", borderStyle: "dashed" }} /> Earlier plan</span>
+        <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#91aa9c" }} /> Current plan</span>
+        <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#b18c70", borderStyle: "dashed" }} /> Suggested position</span>
+        <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#b5756c" }} /> Safety issue</span>
+        <span className="fpv-note">Drag to move · scroll to zoom · select a change to highlight it</span>
       </div>
     </section>
   );

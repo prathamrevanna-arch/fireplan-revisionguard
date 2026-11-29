@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ApprovalDecision, ApprovalRecord } from "@shared/schema";
 import type { ApiError, VerifyResponse } from "../api/client";
 import { StatusBadge } from "./StatusBadge";
+import { findingKeyLabel, readableError, verificationCopy } from "../utils/presentation";
 
 export interface VerificationAttempt {
   iteration: number;
@@ -44,11 +45,11 @@ export function VerificationView({
     activeVerification.iteration < 3;
 
   return (
-    <section className="rg-panel" aria-label="Deterministic Verification and Human Sign-Off">
+    <section className="rg-panel" aria-label="Check the suggested change and record a decision">
       <div className="rg-panel-header">
         <div>
-          <p className="eyebrow">Step 2 · Deterministic Engine</p>
-          <h2>Verification &amp; Sign-Off</h2>
+          <p className="eyebrow">REVIEW THE RESULT</p>
+          <h2>Check &amp; decide</h2>
         </div>
         {v && <StatusBadge status={v.status} />}
       </div>
@@ -57,13 +58,13 @@ export function VerificationView({
         {verifyError && (
           <div role="alert" className="rg-alert rg-alert-error">
             <div className="rg-alert-title">
-              Verification Error (HTTP {verifyError.status || "Network"})
+              We couldn’t check this suggestion
             </div>
-            <p>{verifyError.detail}</p>
+            <p>{readableError(verifyError.detail)}</p>
             {verifyError.retryable && (
               <div className="rg-alert-actions">
                 <button type="button" className="secondary-button" onClick={onRetryVerify}>
-                  Retry Verification
+                  Try again
                 </button>
               </div>
             )}
@@ -72,15 +73,15 @@ export function VerificationView({
 
         {!activeVerification || !v ? (
           <p className="rg-muted-note">
-            No verification run yet. Request a proposal, then run deterministic verification before human approval.
+            First request a suggestion. Then check whether it fixes the issue without creating another one.
           </p>
         ) : (
           <>
             <div className="rg-subcard">
-              <p className="rg-body-copy"><strong>{v.summary}</strong></p>
+              <p className="rg-body-copy"><strong>{verificationCopy(v.status)}</strong></p>
               {v.working_copy_version_id && (
-                <p className="rg-mono-meta">
-                  Working copy: {v.working_copy_version_id} (Version A &amp; B unchanged)
+                  <p className="rg-muted-note">
+                  Checked on a separate copy. The original plans are unchanged.
                 </p>
               )}
             </div>
@@ -88,11 +89,11 @@ export function VerificationView({
             {v.new_fail_keys.length > 0 && (
               <div role="alert" className="rg-alert rg-alert-error">
                 <div className="rg-alert-title">
-                  New Regressions Introduced ({v.new_fail_keys.length})
+                  New safety issues ({v.new_fail_keys.length})
                 </div>
                 <ul className="rg-key-list">
                   {v.new_fail_keys.map((key) => (
-                    <li key={key}>{key}</li>
+                    <li key={key}>{findingKeyLabel(key)}</li>
                   ))}
                 </ul>
               </div>
@@ -101,11 +102,11 @@ export function VerificationView({
             {v.indeterminate_keys.length > 0 && (
               <div className="rg-alert rg-alert-warn">
                 <div className="rg-alert-title">
-                  Indeterminate Findings ({v.indeterminate_keys.length})
+                  Checks needing another look ({v.indeterminate_keys.length})
                 </div>
                 <ul className="rg-key-list">
                   {v.indeterminate_keys.map((key) => (
-                    <li key={key}>{key}</li>
+                    <li key={key}>{findingKeyLabel(key)}</li>
                   ))}
                 </ul>
               </div>
@@ -113,22 +114,22 @@ export function VerificationView({
 
             <div className="rg-fail-grid">
               <div className="rg-subcard">
-                <div className="rg-mono-meta">Before Fails ({v.before_fail_keys.length})</div>
+                <div className="rg-mono-meta">Before the suggestion ({v.before_fail_keys.length})</div>
                 <ul className="rg-key-list">
                   {v.before_fail_keys.length === 0 ? (
                     <li className="rg-muted-note">None</li>
                   ) : (
-                    v.before_fail_keys.map((key) => <li key={key}>{key}</li>)
+                    v.before_fail_keys.map((key) => <li key={key}>{findingKeyLabel(key)}</li>)
                   )}
                 </ul>
               </div>
               <div className="rg-subcard">
-                <div className="rg-mono-meta">After Fails ({v.after_fail_keys.length})</div>
+                <div className="rg-mono-meta">After the suggestion ({v.after_fail_keys.length})</div>
                 <ul className="rg-key-list">
                   {v.after_fail_keys.length === 0 ? (
                     <li className="rg-pass-text">None</li>
                   ) : (
-                    v.after_fail_keys.map((key) => <li key={key}>{key}</li>)
+                    v.after_fail_keys.map((key) => <li key={key}>{findingKeyLabel(key)}</li>)
                   )}
                 </ul>
               </div>
@@ -142,13 +143,13 @@ export function VerificationView({
                 onClick={onReviseWithAgnes}
               >
                 {proposeLoading
-                  ? "Revising with Agnes…"
-                  : `Revise with Agnes (Attempt ${activeVerification.iteration + 1}/3)`}
+                  ? "Getting another suggestion…"
+                  : `Ask for another suggestion (${activeVerification.iteration + 1} of 3)`}
               </button>
             )}
 
             <div className="rg-signoff">
-              <p className="eyebrow">Step 3 · Human Sign-Off</p>
+              <p className="eyebrow">REVIEW DECISION</p>
               {approval ? (
                 <div
                   className={
@@ -160,35 +161,32 @@ export function VerificationView({
                   }
                 >
                   <div className="rg-alert-title">
-                    Decision Recorded: {approval.decision}
+                    {approval.decision === "APPROVED" ? "Approved" : "Returned for changes"}
                     {approval.decision === "APPROVED" && isOverride
-                      ? ` (OVERRIDE — Findings ${v.status})`
+                      ? " with issues noted"
                       : ""}
                   </div>
                   {approval.decision === "APPROVED" && isOverride && (
                     <p>
-                      Administrative override recorded. Deterministic rule violations remain unresolved.
+                      This decision does not clear the safety issues. They remain in the plan.
                     </p>
                   )}
                   {approval.reviewer_note && <p>Note: {approval.reviewer_note}</p>}
-                  <p className="rg-mono-meta">{approval.decided_at}</p>
+                      <p className="rg-mono-meta">{new Date(approval.decided_at).toLocaleString()}</p>
                 </div>
               ) : (
                 <div className="rg-signoff-form">
                   {isOverride && (
                     <div className="rg-alert rg-alert-warn">
-                      <div className="rg-alert-title">
-                        Administrative Override Required ({v.status})
-                      </div>
+                      <div className="rg-alert-title">This plan still has safety issues</div>
                       <p>
-                        Rule violations remain unresolved. Approving will record an engineering override
-                        and requires a non-empty reviewer note.
+                        You can still approve, but the safety issues remain. Add a note explaining the decision before continuing.
                       </p>
                     </div>
                   )}
                   <label className="dxf-field">
                     <span>
-                      Reviewer Note {isOverride ? "(Required for Override)" : "(Optional)"}
+                      Decision note {isOverride ? "(required)" : "(optional)"}
                     </span>
                     <textarea
                       rows={2}
@@ -196,8 +194,8 @@ export function VerificationView({
                       onChange={(e) => setReviewerNote(e.target.value)}
                       placeholder={
                         isOverride
-                          ? "Required: document engineering rationale for override…"
-                          : "Document engineering rationale for approval or rejection…"
+                          ? "Explain why you are approving while issues remain…"
+                          : "Add a short note for the review record…"
                       }
                     />
                   </label>
@@ -208,7 +206,7 @@ export function VerificationView({
                       disabled={approveLoading || (isOverride && !reviewerNote.trim())}
                       onClick={() => onApproveDecision("APPROVED", reviewerNote)}
                     >
-                      {isOverride ? `Approve as Override (${v.status})` : "Approve"}
+                      {isOverride ? "Approve despite issues" : "Approve"}
                     </button>
                     <button
                       type="button"
@@ -216,7 +214,7 @@ export function VerificationView({
                       disabled={approveLoading}
                       onClick={() => onApproveDecision("REJECTED", reviewerNote)}
                     >
-                      Reject
+                      Return for changes
                     </button>
                   </div>
                 </div>
@@ -227,12 +225,12 @@ export function VerificationView({
 
         {history.length > 0 && (
           <div className="rg-history">
-            <p className="eyebrow">Attempt History ({history.length}/3)</p>
+            <p className="eyebrow">PAST SUGGESTIONS · {history.length}</p>
             <ul className="rg-history-list">
               {history.map((item) => (
                 <li key={item.verificationId} className="rg-history-item">
                   <span className="rg-mono-key">
-                    #{item.iteration} · {item.actionSummary}
+                    Attempt {item.iteration}
                   </span>
                   <StatusBadge status={item.verification.status} />
                 </li>

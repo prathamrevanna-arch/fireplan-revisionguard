@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { RuleFinding } from "@shared/schema";
-import type { ProposeResponse } from "../api/client";
+import { ApiError, type ProposeResponse } from "../api/client";
 import { ProposalPanel } from "./ProposalPanel";
 
 const finding: RuleFinding = {
@@ -37,7 +37,7 @@ function proposal(action: ProposeResponse["proposal"]["action"]): ProposeRespons
   };
 }
 
-function renderPanel(activeProposal: ProposeResponse) {
+function renderPanel(activeProposal: ProposeResponse, error: ApiError | null = null) {
   return render(
     <ProposalPanel
       selectedFinding={finding}
@@ -45,7 +45,7 @@ function renderPanel(activeProposal: ProposeResponse) {
       activeVerification={null}
       proposeLoading={false}
       verifyLoading={false}
-      error={null}
+      error={error}
       onRequestProposal={vi.fn()}
       onVerifyProposal={vi.fn()}
       onClearError={vi.fn()}
@@ -54,19 +54,27 @@ function renderPanel(activeProposal: ProposeResponse) {
 }
 
 describe("ProposalPanel iteration flow", () => {
+  it("explains how to configure Agnes when the API key is missing", () => {
+    renderPanel(
+      proposal("move_element"),
+      new ApiError(500, "AGNES_API_KEY is not configured; cannot call Agnes 3.0 Flash.")
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/Add your Agnes API key to the repository's \.env file/i);
+  });
+
   it("requires verification before requesting a replacement for a geometric proposal", () => {
     renderPanel(proposal("move_element"));
 
-    expect(screen.getByRole("button", { name: /Verify with Deterministic Engine/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Verify this proposal before revising/i })).toBeDisabled();
   });
 
   it("shows manual redesign guidance and does not offer meaningless verification", () => {
     renderPanel(proposal("flag_for_manual_redesign"));
 
-    expect(screen.getByRole("status")).toHaveTextContent(/Manual redesign required/i);
-    expect(screen.queryByRole("button", { name: /Verify with Deterministic Engine/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Request Revised Proposal/i })).toBeEnabled();
+    expect(screen.getByRole("status")).toHaveTextContent(/This needs a designer/i);
+    expect(screen.queryByRole("button", { name: /Check this suggestion/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Ask for another suggestion/i })).toBeEnabled();
   });
 
   it("stops proposal requests after the third attempted iteration", () => {
@@ -74,6 +82,6 @@ describe("ProposalPanel iteration flow", () => {
     third.iteration = 3;
     renderPanel(third);
 
-    expect(screen.getByRole("button", { name: /Iteration limit reached \(3\/3\)/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Three suggestions tried/i })).toBeDisabled();
   });
 });

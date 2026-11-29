@@ -19,7 +19,7 @@ export function ProjectSetupModal({
   onClose,
   onCreateAndUpload,
 }: ProjectSetupModalProps) {
-  const [name, setName] = useState("Floor Plan Revision Review");
+  const [name, setName] = useState("Floor plan review");
   const [minCorridor, setMinCorridor] = useState("1.2");
   const [minDoor, setMinDoor] = useState("0.85");
   const [exitBuffer, setExitBuffer] = useState("0.0");
@@ -39,15 +39,11 @@ export function ProjectSetupModal({
       const text = await file.text();
       const parsed = JSON.parse(text) as LayoutDocument;
       if (!parsed.layout_version_id || !Array.isArray(parsed.elements)) {
-        throw new Error("Missing layout_version_id or elements array");
+        throw new Error("This file is missing required floor plan information.");
       }
       setter(parsed);
-    } catch (err) {
-      setParseError(
-        `Invalid layout JSON (${file.name}): ${
-          err instanceof Error ? err.message : "parse error"
-        }`
-      );
+    } catch {
+      setParseError(`We couldn’t read ${file.name}. Choose a valid floor plan JSON file.`);
     }
   }
 
@@ -65,11 +61,11 @@ export function ProjectSetupModal({
       !Number.isFinite(eb) ||
       eb < 0
     ) {
-      setParseError("Thresholds must be valid positive numbers (exit buffer >= 0).");
+      setParseError("Enter a valid width for the corridor and door, and a zero or greater exit clearance.");
       return;
     }
     onCreateAndUpload(
-      name.trim() || "Untitled Project",
+      name.trim() || "Floor plan review",
       {
         min_corridor_clearance_m: mc,
         min_door_width_m: md,
@@ -84,12 +80,12 @@ export function ProjectSetupModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Create Project from JSON"
+      aria-label="Create a plan review"
       className="rg-modal-backdrop"
     >
       <form onSubmit={handleSubmit} className="rg-modal">
         <div className="rg-modal-header">
-          <h2>New Project (JSON Upload)</h2>
+          <div><p className="eyebrow">NEW REVIEW</p><h2>Create a plan review</h2><p className="rg-muted-note">Add two saved plan files to compare an earlier layout with the current one.</p></div>
           <button
             type="button"
             className="secondary-button"
@@ -108,7 +104,7 @@ export function ProjectSetupModal({
           )}
 
           <label className="dxf-field">
-            <span>Project Name</span>
+            <span>Review name</span>
             <input
               type="text"
               required
@@ -119,11 +115,11 @@ export function ProjectSetupModal({
 
           <fieldset className="rg-fieldset">
             <legend>
-              User-Configured Demo Thresholds (Not Certified NBC/Fire NOC)
+              Demo safety settings <small>These example values do not certify code compliance.</small>
             </legend>
             <div className="rg-threshold-grid">
               <label className="dxf-field">
-                <span>Corridor (m)</span>
+                <span>Minimum clear corridor width (m)</span>
                 <input
                   type="number"
                   step="0.05"
@@ -133,7 +129,7 @@ export function ProjectSetupModal({
                 />
               </label>
               <label className="dxf-field">
-                <span>Door Width (m)</span>
+                <span>Minimum door width (m)</span>
                 <input
                   type="number"
                   step="0.05"
@@ -143,7 +139,7 @@ export function ProjectSetupModal({
                 />
               </label>
               <label className="dxf-field">
-                <span>Exit Buffer (m)</span>
+                <span>Clear space around an exit route (m)</span>
                 <input
                   type="number"
                   step="0.05"
@@ -157,7 +153,7 @@ export function ProjectSetupModal({
 
           <div className="rg-upload-grid">
             <label className="dxf-file-button">
-              <span>{layoutA ? `A: ${layoutA.layout_version_id}` : "Upload Version A (.json)"}</span>
+              <span>{layoutA ? "Earlier plan ready" : "Choose earlier plan (.json)"}</span>
               <input
                 type="file"
                 accept=".json,application/json"
@@ -165,7 +161,7 @@ export function ProjectSetupModal({
               />
             </label>
             <label className="dxf-file-button">
-              <span>{layoutB ? `B: ${layoutB.layout_version_id}` : "Upload Version B (.json)"}</span>
+              <span>{layoutB ? "Current plan ready" : "Choose current plan (.json)"}</span>
               <input
                 type="file"
                 accept=".json,application/json"
@@ -180,7 +176,7 @@ export function ProjectSetupModal({
             Cancel
           </button>
           <button type="submit" className="primary-button" disabled={loading}>
-            {loading ? "Creating…" : "Create Project"}
+            {loading ? "Creating review…" : "Create review"}
           </button>
         </div>
       </form>

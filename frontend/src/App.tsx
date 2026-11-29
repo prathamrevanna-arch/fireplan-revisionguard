@@ -31,6 +31,7 @@ import {
   type VerificationAttempt,
 } from "./components/VerificationView";
 import { buildProposedOverlay } from "./utils/proposalPreview";
+import { findingCopy, findingTitle, readableError } from "./utils/presentation";
 
 interface ProjectCreated {
   project_id: string;
@@ -51,7 +52,7 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   });
   if (!response.ok) {
     const message = await response.json().catch(() => null) as { detail?: string } | null;
-    throw new Error(message?.detail ?? `The backend returned HTTP ${response.status}.`);
+    throw new Error(readableError(message?.detail ?? `Request failed (${response.status}).`));
   }
   return response.json() as Promise<T>;
 }
@@ -93,8 +94,8 @@ function sampleProposal(layout: LayoutDocument): LayoutElement[] {
 }
 
 function toApiError(caught: unknown): ApiError {
-  if (caught instanceof ApiError) return caught;
-  return new ApiError(0, caught instanceof Error ? caught.message : "Request failed", true);
+  if (caught instanceof ApiError) return new ApiError(caught.status, readableError(caught.detail), caught.retryable);
+  return new ApiError(0, readableError(caught instanceof Error ? caught.message : "The request could not be completed."), true);
 }
 
 export default function App() {
@@ -122,6 +123,7 @@ export default function App() {
   const [proposeError, setProposeError] = useState<ApiError | null>(null);
   const [verifyError, setVerifyError] = useState<ApiError | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [report, setReport] = useState<ProjectReportResponse | null>(null);
 
   function resetVerificationState() {
@@ -139,7 +141,7 @@ export default function App() {
   async function loadC03() {
     setBusy(true);
     setError("");
-    setMessage("Sending the C03 plans to the local backend…");
+    setMessage("Loading the sample plans…");
     resetVerificationState();
     setHistoryByFinding({});
     setApprovalByVerification({});
@@ -147,7 +149,7 @@ export default function App() {
       const runId = crypto.randomUUID();
       const nextA = preparedFixture(c03VersionA, "A", `viewer-${runId}-A`);
       const nextB = preparedFixture(c03VersionB, "B", `viewer-${runId}-B`);
-      const project = await api<ProjectCreated>("/projects", { name: `C03 viewer check ${runId.slice(0, 8)}` });
+      const project = await api<ProjectCreated>("/projects", { name: "Sample plan review" });
       await api(`/projects/${project.project_id}/layouts`, { layout: nextA });
       await api(`/projects/${project.project_id}/layouts`, { layout: nextB });
       const [diffResponse, checkResponse] = await Promise.all([
@@ -168,10 +170,10 @@ export default function App() {
       setSelectedChange(null);
       setShowSampleProposal(false);
       setImportedDxfProjectId("");
-      setMessage(`C03 loaded. The backend saved both plans and returned ${diffResponse.changes.length} change(s) and ${checkResponse.findings.length} rule finding(s).`);
+      setMessage(`Sample plans are ready. We found ${diffResponse.changes.length} changes and checked ${checkResponse.findings.length} safety items.`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The C03 check could not be completed.");
-      setMessage("Start the backend, then try loading C03 again.");
+      setError(readableError(caught instanceof Error ? caught.message : "The sample plan check could not be completed."));
+      setMessage("The sample plans could not load. Check that the app server is running, then try again.");
     } finally {
       setBusy(false);
     }
@@ -217,9 +219,9 @@ export default function App() {
       setSelectedChange(null);
       setShowSampleProposal(false);
       setSetupOpen(false);
-      setMessage(`Project "${name}" created with ${nextFindings.length} rule finding(s).`);
+      setMessage(`“${name}” is ready. ${nextFindings.length} safety checks are available.`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not create project.");
+      setError(readableError(caught instanceof Error ? caught.message : "Could not create the review."));
     } finally {
       setBusy(false);
     }
@@ -251,9 +253,10 @@ export default function App() {
         }
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The imported DXF versions could not be compared.");
+      setError(readableError(caught instanceof Error ? caught.message : "The imported drawings could not be compared."));
     }
     setProjectId(dxfProjectId);
+    setImportOpen(false);
     setImportedDxfProjectId(dxfProjectId);
     setLayoutA(nextA);
     setLayoutB(nextB);
@@ -262,7 +265,7 @@ export default function App() {
     selectDefaultFinding(visibleFindings);
     setSelectedChange(null);
     setShowSampleProposal(false);
-    setMessage(`Imported Version ${layout.version_label} as a saved plan. ${visibleFindings.length} real rule finding(s) returned.${warnings.length ? ` Review ${warnings.length} warning(s) in the import panel.` : ""}`);
+    setMessage(`The ${layout.version_label === "A" ? "earlier" : "current"} plan is ready. ${visibleFindings.length} safety checks are available.${warnings.length ? ` Please review ${warnings.length} drawing note${warnings.length === 1 ? "" : "s"}.` : ""}`);
   }
 
   function handleSelectFinding(finding: RuleFinding) {
@@ -364,7 +367,7 @@ export default function App() {
       const data = await apiClient.getReport(projectId);
       setReport(data);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not load audit report.");
+      setError(readableError(caught instanceof Error ? caught.message : "Could not load the review history."));
     } finally {
       setBusy(false);
     }
@@ -382,128 +385,69 @@ export default function App() {
     : null;
 
   return (
-    <main className="app-shell">
-      <header className="app-header">
-        <div>
-          <p className="eyebrow">FirePlan RevisionGuard</p>
-          <h1>Compare floor plan revisions</h1>
-          <p className="intro">Load the agreed C03 example, upload JSON plans, or inspect your own DXF drawing to run deterministic rules and verified Agnes proposals.</p>
-        </div>
-        <div className="rg-header-actions">
-          <button className="primary-button" type="button" onClick={loadC03} disabled={busy}>
-            {busy ? "Checking C03…" : "Load and check C03"}
-          </button>
-          <button className="secondary-button" type="button" onClick={() => setSetupOpen(true)} disabled={busy}>
-            New Project (JSON)
-          </button>
-          {projectId && (
-            <button className="secondary-button" type="button" onClick={handleOpenReport} disabled={busy}>
-              Audit Report
-            </button>
-          )}
-        </div>
-      </header>
+    <div className="workspace-shell">
+      <aside className="workspace-rail" aria-label="Main navigation">
+        <div className="rail-brand"><span className="rail-mark">F</span><span>FIREPLAN<small>REVISION GUARD</small></span></div>
+        <p className="rail-caption">WORKSPACE</p>
+        <button className="rail-link rail-link-active" type="button" aria-label="Plan review" title="Plan review" aria-current="page" onClick={() => setImportOpen(false)}><span className="rail-icon">▦</span> Plan review</button>
+        <button className={`rail-link${importOpen ? " rail-link-active" : ""}`} type="button" aria-label="Import plans" title="Import plans" onClick={() => setImportOpen((open) => !open)}><span className="rail-icon">↥</span> Import plans</button>
+        {projectId && <button className="rail-link" type="button" aria-label="Review history" title="Review history" onClick={handleOpenReport} disabled={busy}><span className="rail-icon">≡</span> Review history</button>}
+        <div className="rail-bottom"><span className="rail-status-dot" /> Review workspace <small>Compare plans and checks</small></div>
+      </aside>
 
-      <section className={`status-message${error ? " status-error" : ""}`} aria-live="polite">
-        <span className="status-dot" />
-        <div><strong>{error ? "Could not complete request" : layoutB?.layout_version_id.startsWith("dxf-") ? "DXF plan imported" : "C03 demo"}</strong><p>{error || message || "Plans are checked by the local API; results are not invented in the browser."}</p></div>
-      </section>
-
-      <DxfImportPanel onImported={showImportedDxf} />
-
-      {layoutA && layoutB && revisionDiff ? (
-        <>
-          <div className="preview-grid">
-            <div className="viewer-column">
-              <FloorPlanViewer
-                layoutA={layoutA}
-                layoutB={layoutB}
-                diff={revisionDiff}
-                findings={activeVerification ? activeVerification.after_findings : findings}
-                proposedOverlay={proposedOverlay}
-                selectedChange={selectedChange}
-                onSelectChange={handleSelectChange}
-              />
-              {!activeProposal && (
-                <>
-                  <label className="proposal-demo-toggle">
-                    <input type="checkbox" checked={showSampleProposal} onChange={(event) => setShowSampleProposal(event.target.checked)} />
-                    Show an illustrative proposed position for the cabinet
-                  </label>
-                  <p className="proposal-warning">Illustration only; it is not an Agnes proposal or a verified change. Request a real Agnes proposal below to overlay and verify.</p>
-                </>
-              )}
-            </div>
-            <DiffList diff={revisionDiff} selectedChange={selectedChange} onSelectChange={handleSelectChange} />
+      <main className="workspace-main">
+        <header className="workspace-topbar">
+          <div className="topbar-context"><span className="context-kicker">CURRENT REVIEW</span><strong>{layoutB?.layout_version_id.startsWith("dxf-") ? "Drawing review" : layoutB ? "Sample plan review" : "New plan review"}</strong></div>
+          <div className="topbar-actions">
+            <button className="button button-quiet" type="button" onClick={() => setSetupOpen(true)} disabled={busy}>Create project</button>
+            <button className="button button-primary" type="button" onClick={loadC03} disabled={busy}>{busy ? "Loading…" : "Load sample plans"}</button>
           </div>
+        </header>
 
-          <div className="rg-findings-and-verification">
-            <section className="findings-panel" aria-labelledby="findings-heading">
-              <div className="findings-heading-row">
-                <div><p className="eyebrow">Version {layoutB.version_label}</p><h2 id="findings-heading">Rule findings</h2></div>
-                <span className="finding-count">{findings.filter((finding) => finding.status === "FAIL").length} failed</span>
+        <section className="page-intro">
+          <div><p className="eyebrow">PLAN REVIEW</p><h1>See what changed.<br /><em>Know what needs attention.</em></h1>
+            <p className="intro-copy">Compare two floor plans, inspect safety checks, and review suggested fixes in one place.</p>
+          </div>
+          {layoutB && <div className="review-summary"><span className="summary-mark">{findings.filter((finding) => finding.status === "FAIL").length ? "!" : "✓"}</span><div><strong>{findings.filter((finding) => finding.status === "FAIL").length ? `${findings.filter((finding) => finding.status === "FAIL").length} safety ${findings.filter((finding) => finding.status === "FAIL").length === 1 ? "issue needs" : "issues need"} attention` : "All safety checks clear"}</strong><span>Current plan · {findings.length} checks run</span></div></div>}
+        </section>
+
+        {(error || message) && <section className={`workspace-message${error ? " message-error" : ""}`} aria-live="polite"><span className="message-mark">{error ? "!" : "✓"}</span><p>{error || message}</p></section>}
+
+        {importOpen && <section className="import-drawer"><div className="drawer-heading"><div><p className="eyebrow">ADD A FLOOR PLAN</p><h2>Import a drawing</h2></div><button className="icon-button" type="button" aria-label="Close import panel" onClick={() => setImportOpen(false)}>×</button></div><DxfImportPanel onImported={showImportedDxf} /></section>}
+
+        {layoutA && layoutB && revisionDiff ? (
+          <>
+            <section className="review-grid" aria-label="Plan comparison">
+              <div className="drawing-column">
+                <div className="section-heading"><div><p className="eyebrow">DRAWING CANVAS</p><h2>Plan comparison</h2></div><span className="version-pair"><span>EARLIER</span><b>→</b><span>CURRENT</span></span></div>
+                <FloorPlanViewer layoutA={layoutA} layoutB={layoutB} diff={revisionDiff} findings={activeVerification ? activeVerification.after_findings : findings} proposedOverlay={proposedOverlay} selectedChange={selectedChange} onSelectChange={handleSelectChange} />
+                {!activeProposal && <label className="sample-overlay-toggle"><input type="checkbox" checked={showSampleProposal} onChange={(event) => setShowSampleProposal(event.target.checked)} /><span className="toggle-track" /><span>Preview an example furniture move <small>This preview is illustrative only.</small></span></label>}
               </div>
-              <ul className="finding-list">
-                {findings.map((finding) => {
-                  const isSelected = selectedFinding?.finding_id === finding.finding_id;
-                  return (
-                    <li
-                      key={finding.finding_key}
-                      className={`finding-item finding-${finding.status.toLowerCase()}${isSelected ? " finding-item-selected" : ""}`}
-                    >
-                      <button
-                        type="button"
-                        className="finding-button"
-                        onClick={() => handleSelectFinding(finding)}
-                      >
-                        <span className="finding-status">{finding.status}</span>
-                        <div>
-                          <strong>{finding.rule_id}</strong>
-                          <span>{finding.explanation}</span>
-                          <small>{finding.finding_key}</small>
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+              <DiffList diff={revisionDiff} selectedChange={selectedChange} onSelectChange={handleSelectChange} />
             </section>
 
-            <div className="rg-verification-column">
-              <ProposalPanel
-                selectedFinding={selectedFinding}
-                activeProposal={activeProposal}
-                activeVerification={activeVerification}
-                proposeLoading={proposeLoading}
-                verifyLoading={verifyLoading}
-                error={proposeError}
-                onRequestProposal={handleRequestProposal}
-                onVerifyProposal={handleVerifyProposal}
-                onClearError={() => setProposeError(null)}
-              />
-              <VerificationView
-                activeVerification={activeVerification}
-                history={currentHistory}
-                approval={currentApproval}
-                approveLoading={approveLoading}
-                proposeLoading={proposeLoading}
-                verifyError={verifyError}
-                onReviseWithAgnes={handleRequestProposal}
-                onApproveDecision={handleApproveDecision}
-                onRetryVerify={handleVerifyProposal}
-              />
+            <div className="review-lower-grid">
+              <section className="safety-panel" aria-labelledby="safety-heading">
+                <header className="section-heading safety-heading"><div><p className="eyebrow">CURRENT PLAN</p><h2 id="safety-heading">Safety checks</h2></div><span className="attention-count">{findings.filter((finding) => finding.status === "FAIL").length === 0 ? "All clear" : `${findings.filter((finding) => finding.status === "FAIL").length} to review`}</span></header>
+                <ul className="finding-list">{findings.map((finding) => {
+                  const isSelected = selectedFinding?.finding_id === finding.finding_id;
+                  return <li key={finding.finding_key} className={`finding-item finding-${finding.status.toLowerCase()}${isSelected ? " finding-item-selected" : ""}`}><button type="button" className="finding-button" onClick={() => handleSelectFinding(finding)}><span className="finding-status">{finding.status === "FAIL" ? "Review" : finding.status === "PASS" ? "Clear" : "Check"}</span><span className="finding-copy"><strong>{findingTitle(finding)}</strong><span>{findingCopy(finding)}</span></span></button></li>;
+                })}</ul>
+              </section>
+              <div className="decision-column">
+                <ProposalPanel selectedFinding={selectedFinding} activeProposal={activeProposal} activeVerification={activeVerification} proposeLoading={proposeLoading} verifyLoading={verifyLoading} error={proposeError} onRequestProposal={handleRequestProposal} onVerifyProposal={handleVerifyProposal} onClearError={() => setProposeError(null)} />
+                <VerificationView activeVerification={activeVerification} history={currentHistory} approval={currentApproval} approveLoading={approveLoading} proposeLoading={proposeLoading} verifyError={verifyError} onReviseWithAgnes={handleRequestProposal} onApproveDecision={handleApproveDecision} onRetryVerify={handleVerifyProposal} />
+              </div>
             </div>
-          </div>
-        </>
-      ) : (
-        <section className="empty-preview">
-          <div className="empty-icon" aria-hidden="true">⌖</div>
-          <h2>Ready to inspect the C03 pair</h2>
-          <p>Start the backend, then load the two fixture plans. The viewer will use the API’s actual saved diff and rule findings.</p>
-          <code>uvicorn backend.app.main:app --reload</code>
-        </section>
-      )}
-      <footer className="app-footer">Meter-based 2D plans · Geometry checks are demo parameters, not a certified code-compliance decision.</footer>
+          </>
+        ) : (
+          <section className="welcome-workspace">
+            <div className="welcome-copy"><p className="eyebrow">START A REVIEW</p><h2>Bring the two plans<br />into the same view.</h2><p>Load the sample to explore the review, or create a project with your own JSON plans.</p><div className="welcome-actions"><button className="button button-primary" type="button" onClick={loadC03} disabled={busy}>{busy ? "Loading sample…" : "Open the sample review"}</button><button className="button button-quiet" type="button" onClick={() => setImportOpen(true)}>Import a DXF drawing</button></div></div>
+            <div className="welcome-graphic" aria-hidden="true"><div className="graphic-plan plan-one"><i /><i /><i /><i /></div><div className="graphic-plan plan-two"><i /><i /><i /></div><span className="graphic-route" /></div>
+          </section>
+        )}
+        <footer className="workspace-footer">Demo settings are examples only and do not certify code compliance.</footer>
+      </main>
 
       <ProjectSetupModal
         open={setupOpen}
@@ -513,6 +457,6 @@ export default function App() {
       />
 
       <AuditReportModal report={report} onClose={() => setReport(null)} />
-    </main>
+    </div>
   );
 }

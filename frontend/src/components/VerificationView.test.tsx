@@ -47,12 +47,12 @@ describe("VerificationView", () => {
       />
     );
 
-    expect(screen.getByText(/Administrative Override Required/i)).toBeInTheDocument();
+    expect(screen.getByText(/This plan still has safety issues/i)).toBeInTheDocument();
 
-    const approveBtn = screen.getByRole("button", { name: /Approve as Override \(REGRESSION\)/i });
+    const approveBtn = screen.getByRole("button", { name: /Approve despite issues/i });
     expect(approveBtn).toBeDisabled();
 
-    const noteInput = screen.getByPlaceholderText(/Required: document engineering rationale/i);
+    const noteInput = screen.getByPlaceholderText(/Explain why you are approving while issues remain/i);
     fireEvent.change(noteInput, { target: { value: "Temporary bypass approved" } });
 
     expect(approveBtn).not.toBeDisabled();
@@ -82,10 +82,10 @@ describe("VerificationView", () => {
     );
 
     expect(
-      screen.getByText(/Decision Recorded: APPROVED \(OVERRIDE — Findings REGRESSION\)/i)
+      screen.getByText(/Approved with issues noted/i)
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Deterministic rule violations remain unresolved/i)
+      screen.getByText(/This decision does not clear the safety issues/i)
     ).toBeInTheDocument();
   });
 });
