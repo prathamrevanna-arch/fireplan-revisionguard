@@ -9,10 +9,23 @@ from pydantic import BaseModel, Field
 from backend.app.db import connect
 from backend.app.engine.diff import compare_revisions
 from backend.app.engine.geometry import GeometryValidationError
-from backend.app.engine.rules import run_all_rules
-from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
+from backend.app.engine.profiles import get_demo_profile
+from backend.app.engine.rules import (
+    DEFERRED_DEMO_RULES,
+    _derive_outcome,
+    assess_layout,
+    run_all_rules,
+)
+from backend.app.models.layout import (
+    AssessmentResult,
+    LayoutDocument,
+    ProfileVersion,
+    RuleEvaluation,
+    RuleFinding,
+)
 
 router = APIRouter()
+_CANONICAL_RUN_ALL_RULES = run_all_rules
 
 
 class CompareRequest(BaseModel):
@@ -22,6 +35,11 @@ class CompareRequest(BaseModel):
 
 class CheckRequest(BaseModel):
     layout_version_id: str | None = Field(default=None, min_length=1)
+    profile_version_id: str = Field(min_length=1)
+
+
+class AnalysisRunRequest(BaseModel):
+    profile_version_id: str = Field(min_length=1)
 
 
 def _project(project_id: str):
@@ -58,13 +76,166 @@ def _version(project_id: str, version_id: str | None, label: str | None = None):
         raise HTTPException(422, f"Saved layout is invalid: {exc}") from exc
 
 
+def _resolve_profile(profile_version_id: str) -> ProfileVersion:
+    profile = get_demo_profile(profile_version_id)
+    if profile is None:
+        raise HTTPException(422, f"Unknown profile_version_id: {profile_version_id}")
+    return profile
+
+
 def _indeterminate(layout: LayoutDocument, message: str) -> RuleFinding:
     return RuleFinding(
-        finding_id=uuid.uuid4(), finding_key=f"ENGINE:LAYOUT:{layout.layout_version_id}",
-        rule_id="ENGINE", status="INDETERMINATE", severity="warning",
-        affected_elements=[], measured_value=None, required_value=None, unit="m",
-        pinch_point=None, explanation=message, layout_version_id=layout.layout_version_id,
+        finding_id=uuid.uuid4(),
+        finding_key=f"ENGINE:LAYOUT:{layout.layout_version_id}",
+        rule_id="ENGINE",
+        status="INDETERMINATE",
+        severity="warning",
+        affected_elements=[],
+        measured_value=None,
+        required_value=None,
+        unit="m",
+        pinch_point=None,
+        evidence_geometry=[],
+        evidence_metrics={},
+        explanation=message,
+        layout_version_id=layout.layout_version_id,
     )
+
+
+def _execute_and_persist_assessment(
+    project_id: str,
+    layout: LayoutDocument,
+    profile: ProfileVersion,
+    *,
+    allow_engine_fallback: bool = True,
+) -> dict:
+    status = "COMPLETE"
+    warnings = list(layout.warnings)
+    assessment: AssessmentResult | None = None
+
+    try:
+        if run_all_rules is _CANONICAL_RUN_ALL_RULES:
+            assessment = assess_layout(layout, profile)
+            warnings = list(assessment.warnings)
+        else:
+            raw_results = run_all_rules(layout, profile)
+            if raw_results and isinstance(raw_results[0], RuleEvaluation):
+                evals = list(raw_results)
+                findings = [f for ev in evals for f in ev.findings]
+                assessment = AssessmentResult(
+                    layout_version_id=layout.layout_version_id,
+                    profile_version_id=profile.profile_version_id,
+                    outcome=_derive_outcome(evals, warnings),
+                    rule_evaluations=evals,
+                    findings=findings,
+                    warnings=warnings,
+                )
+            else:
+                findings = list(raw_results)
+                evals = []
+                assessment = AssessmentResult(
+                    layout_version_id=layout.layout_version_id,
+                    profile_version_id=profile.profile_version_id,
+                    outcome="INCOMPLETE_REVIEW",
+                    rule_evaluations=evals,
+                    findings=findings,
+                    warnings=warnings,
+                )
+    except GeometryValidationError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    except Exception as exc:
+        if not allow_engine_fallback:
+            raise HTTPException(500, detail=f"Rule analysis failed: {exc}") from exc
+        fallback = _indeterminate(
+            layout,
+            f"Rule analysis could not be completed: {type(exc).__name__}: {exc}",
+        )
+        status = "INDETERMINATE"
+        warnings.append("Rule engine failed; this result is not a safety pass.")
+        assessment = AssessmentResult(
+            layout_version_id=layout.layout_version_id,
+            profile_version_id=profile.profile_version_id,
+            outcome="INCOMPLETE_REVIEW",
+            rule_evaluations=[],
+            findings=[fallback],
+            warnings=warnings,
+        )
+
+    if any(
+        ev.status in {"INDETERMINATE", "NOT_EVALUATED"}
+        for ev in assessment.rule_evaluations
+    ):
+        status = "INDETERMINATE"
+
+    persisted_findings: list[RuleFinding] = []
+    persisted_evals: list[RuleEvaluation] = []
+    for ev in assessment.rule_evaluations:
+        ev_findings = [f.model_copy(update={"finding_id": uuid.uuid4()}) for f in ev.findings]
+        persisted_findings.extend(ev_findings)
+        persisted_evals.append(ev.model_copy(update={"findings": ev_findings}))
+
+    if not persisted_evals and assessment.findings:
+        persisted_findings = [
+            f.model_copy(update={"finding_id": uuid.uuid4()})
+            for f in assessment.findings
+        ]
+
+    persisted_assessment = assessment.model_copy(
+        update={"rule_evaluations": persisted_evals, "findings": persisted_findings}
+    )
+
+    run_id = str(uuid.uuid4())
+    with connect() as db:
+        db.execute(
+            "UPDATE projects SET profile_version_id=?, rule_config_json=? WHERE project_id=?",
+            (
+                profile.profile_version_id,
+                profile.rule_config.model_dump_json(),
+                project_id,
+            ),
+        )
+        db.execute(
+            "INSERT INTO analysis_runs VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+            (
+                run_id,
+                project_id,
+                persisted_assessment.layout_version_id,
+                persisted_assessment.profile_version_id,
+                persisted_assessment.outcome,
+                persisted_assessment.model_dump_json(),
+            ),
+        )
+        for ev in persisted_assessment.rule_evaluations:
+            db.execute(
+                "INSERT INTO rule_evaluations VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)",
+                (
+                    str(uuid.uuid4()),
+                    run_id,
+                    ev.rule_id,
+                    ev.status,
+                    ev.model_dump_json(),
+                ),
+            )
+        for persisted in persisted_findings:
+            db.execute(
+                "INSERT INTO rule_findings(finding_id, finding_key, project_id, layout_version_id, run_id, finding_json, created_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+                (
+                    str(persisted.finding_id),
+                    persisted.finding_key,
+                    project_id,
+                    persisted.layout_version_id,
+                    run_id,
+                    persisted.model_dump_json(),
+                ),
+            )
+
+    return {
+        "run_id": run_id,
+        "status": status,
+        **persisted_assessment.model_dump(mode="json"),
+        "enabled_rule_ids": list(profile.enabled_rule_ids),
+        "deferred_rule_ids": list(DEFERRED_DEMO_RULES),
+    }
 
 
 @router.post("/projects/{project_id}/compare")
@@ -81,40 +252,49 @@ def compare_project(project_id: str, payload: CompareRequest | None = None):
     with connect() as db:
         db.execute(
             "INSERT INTO revision_diffs VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)",
-            (diff_id, project_id, diff.layout_a_version_id,
-             diff.layout_b_version_id, diff.model_dump_json()),
+            (
+                diff_id,
+                project_id,
+                diff.layout_a_version_id,
+                diff.layout_b_version_id,
+                diff.model_dump_json(),
+            ),
         )
     return {"diff_id": diff_id, **diff.model_dump(mode="json")}
 
 
 @router.post("/projects/{project_id}/check")
-def check_project(project_id: str, payload: CheckRequest | None = None):
-    project = _project(project_id)
-    request = payload or CheckRequest()
-    layout = _version(project_id, request.layout_version_id, "B" if request.layout_version_id is None else None)
-    config = RuleConfig.model_validate(json.loads(project["rule_config_json"]))
-    status = "COMPLETE"
-    warnings: list[str] = []
-    try:
-        findings = run_all_rules(layout, config)
-    except Exception as exc:  # noqa: BLE001 - engine defects must never be reported as a pass
-        # An engine failure is surfaced as an auditable indeterminate result,
-        # rather than a false PASS or an opaque server error.
-        findings = [_indeterminate(layout, f"Rule analysis could not be completed: {type(exc).__name__}: {exc}")]
-        status = "INDETERMINATE"
-        warnings.append("Rule engine failed; this result is not a safety pass.")
-    saved = []
+def check_project(project_id: str, payload: CheckRequest):
+    _project(project_id)
+    layout = _version(
+        project_id,
+        payload.layout_version_id,
+        "B" if payload.layout_version_id is None else None,
+    )
+    profile = _resolve_profile(payload.profile_version_id)
+    return _execute_and_persist_assessment(project_id, layout, profile)
+
+
+@router.post("/layouts/{layout_version_id}/analysis-runs")
+def run_layout_analysis(layout_version_id: str, payload: AnalysisRunRequest):
     with connect() as db:
-        for finding in findings:
-            persisted = finding.model_copy(update={"finding_id": uuid.uuid4()})
-            db.execute(
-                "INSERT INTO rule_findings VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)",
-                (str(persisted.finding_id), persisted.finding_key, project_id,
-                 persisted.layout_version_id, persisted.model_dump_json()),
-            )
-            saved.append(persisted.model_dump(mode="json"))
-    return {"status": status, "layout_version_id": layout.layout_version_id,
-            "findings": saved, "warnings": warnings}
+        row = db.execute(
+            "SELECT project_id, layout_json FROM layout_versions WHERE layout_version_id=?",
+            (layout_version_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Saved layout version not found")
+    try:
+        layout = LayoutDocument.model_validate_json(row["layout_json"])
+    except ValueError as exc:
+        raise HTTPException(422, f"Saved layout is invalid: {exc}") from exc
+    profile = _resolve_profile(payload.profile_version_id)
+    return _execute_and_persist_assessment(
+        row["project_id"],
+        layout,
+        profile,
+        allow_engine_fallback=False,
+    )
 
 
 @router.get("/projects/{project_id}/findings")
@@ -139,5 +319,7 @@ def get_findings(project_id: str, layout_version_id: str | None = None):
                 "SELECT finding_json FROM rule_findings WHERE project_id=? ORDER BY created_at,rowid",
                 (project_id,),
             ).fetchall()
-    return {"project_id": project_id,
-            "findings": [json.loads(row["finding_json"]) for row in rows]}
+    return {
+        "project_id": project_id,
+        "findings": [json.loads(row["finding_json"]) for row in rows],
+    }

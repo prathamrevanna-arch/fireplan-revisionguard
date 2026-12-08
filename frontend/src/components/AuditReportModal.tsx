@@ -36,12 +36,17 @@ export function AuditReportModal({ report, onClose }: AuditReportModalProps) {
           <div className="rg-subcard">
             <dl className="rg-kv-list">
               <div><dt>Plans compared</dt><dd>{report.layout_a_version_id ? "Earlier plan" : "Earlier plan not available"} · {report.layout_b_version_id ? "Current plan" : "Current plan not available"}</dd></div>
-              <div>
-                <dt>Demo safety settings</dt>
-                <dd>
-                  Corridors need {formatMeters(report.rule_config.min_corridor_clearance_m)} m clear width; doors need {formatMeters(report.rule_config.min_door_width_m)} m width; keep more than {formatMeters(report.rule_config.exit_route_buffer_m)} m clear around exit routes.
-                </dd>
-              </div>
+              {report.profile_version_id && (
+                <div><dt>Assessment profile</dt><dd>{report.profile_version_id}</dd></div>
+              )}
+              {report.rule_config && (
+                <div>
+                  <dt>Profile thresholds</dt>
+                  <dd>
+                    Plan extent {formatMeters(report.rule_config.min_plan_extent_m)}–{formatMeters(report.rule_config.max_plan_extent_m)} m; corridors need {formatMeters(report.rule_config.min_corridor_clearance_m)} m clear width; keep more than {formatMeters(report.rule_config.exit_route_buffer_m)} m clear around exit routes.
+                  </dd>
+                </div>
+              )}
               <div><dt>Compliance note</dt><dd>These example settings do not certify code compliance.</dd></div>
             </dl>
           </div>

@@ -24,6 +24,7 @@ from backend.app.main import app
 from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
 from backend.app.models.verification import ProposalAction
 from backend.app.routers.verification import get_agnes_client
+from backend.tests.mocks import default_rule_config
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures" / "layouts"
@@ -43,7 +44,7 @@ def layout_b() -> LayoutDocument:
 
 @pytest.fixture()
 def config() -> RuleConfig:
-    return RuleConfig()
+    return default_rule_config()
 
 
 # ── 1. C03 vA passes all rules; vB fails CORRIDOR_CLEARANCE & EXIT_OBSTRUCTION
@@ -206,8 +207,14 @@ def test_api_route_with_real_engine(isolated_env):
     """Full propose→verify loop with real rules (no get_rules_runner override)."""
     client = TestClient(app)
 
-    # Seed project + layouts
-    proj = client.post("/api/v1/projects", json={"name": "Real Engine C03"}).json()
+    # Seed project with explicit profile_version_id + layouts
+    proj = client.post(
+        "/api/v1/projects",
+        json={
+            "name": "Real Engine C03",
+            "profile_version_id": "saferev-demo-illustrative-v1",
+        },
+    ).json()
     project_id = proj["project_id"]
 
     layout_a = json.loads((FIXTURES / "c03_vA.json").read_text(encoding="utf-8-sig"))
@@ -233,6 +240,10 @@ def test_api_route_with_real_engine(isolated_env):
         affected_elements=["ROUTE-01", "FURN-012"],
         measured_value=0.0,
         required_value=0.0,
+        unit="m",
+        pinch_point=None,
+        evidence_geometry=[],
+        evidence_metrics={},
         explanation="FURN-012 overlaps ROUTE-01.",
         layout_version_id=layout_b.layout_version_id,
     )
@@ -249,27 +260,45 @@ def test_api_route_with_real_engine(isolated_env):
             ),
         )
 
-    # Only override Agnes (NOT rules_runner — real engine is the default now)
+    # Server-owned /api/v1/agnes/runs (real engine + 5 enabled rules)
     agnes = _mock_agnes(
         [{"action": "move_element", "element_id": "FURN-012", "dx": 3.0, "dy": 0.0}]
     )
     app.dependency_overrides[get_agnes_client] = lambda: agnes
 
-    # Propose
-    prop_resp = client.post(f"/api/v1/findings/{finding_id}/propose")
-    assert prop_resp.status_code == 201
-    proposal_id = prop_resp.json()["proposal_id"]
-
-    # Verify (uses real run_all_rules)
-    ver_resp = client.post(f"/api/v1/proposals/{proposal_id}/verify")
-    assert ver_resp.status_code == 201
-    ver_body = ver_resp.json()
+    agnes_run = client.post(
+        "/api/v1/agnes/runs",
+        json={
+            "layout_version_id": layout_b.layout_version_id,
+            "target_finding_key": "EXIT_OBSTRUCTION:ROUTE-01:FURN-012",
+            "objective": "Clear the exit route",
+            "profile_version_id": "saferev-demo-illustrative-v1",
+        },
+    )
+    assert agnes_run.status_code == 201
+    run_body = agnes_run.json()
+    assert run_body["profile_version_id"] == "saferev-demo-illustrative-v1"
+    ver_body = run_body["result"]
     assert ver_body["verification"]["status"] == "RESOLVED"
     assert ver_body["working_copy"]["version_label"] == "WORKING_COPY"
+    assert [ev["rule_id"] for ev in ver_body["before_assessment"]["rule_evaluations"]] == [
+        "R01", "R02", "R03", "R04", "R07"
+    ]
+    assert [ev["rule_id"] for ev in ver_body["after_assessment"]["rule_evaluations"]] == [
+        "R01", "R02", "R03", "R04", "R07"
+    ]
 
-    # Report includes both layout version IDs
+    # Separate human approval action remains available
+    approve = client.post(
+        f"/api/v1/verifications/{ver_body['verification_id']}/approve",
+        json={"decision": "APPROVED", "reviewer_note": "Cleared cleanly"},
+    )
+    assert approve.status_code == 201
+
+    # Report includes both layout version IDs and persisted Agnes run history
     report = client.get(f"/api/v1/projects/{project_id}/report")
     assert report.status_code == 200
     body = report.json()
     assert body["layout_a_version_id"] == "fixture-c03-a"
     assert body["layout_b_version_id"] == "fixture-c03-b"
+    assert len(body["agnes_runs"]) == 1

@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from shapely.ops import nearest_points
 
 from backend.app.engine.geometry import to_shapely
+from backend.app.engine.profiles import SAFEREV_DEMO_ILLUSTRATIVE_V1
 from backend.app.models.layout import (
     LayoutDocument,
     LayoutElement,
@@ -15,6 +16,10 @@ from backend.app.models.layout import (
 )
 
 _AREA_EPSILON = 1e-6
+
+
+def default_rule_config(**overrides) -> RuleConfig:
+    return SAFEREV_DEMO_ILLUSTRATIVE_V1.rule_config.model_copy(update=overrides, deep=True)
 
 
 def _finding_uuid(version_id: str, finding_key: str) -> UUID:
@@ -89,7 +94,10 @@ def _exit_obstruction_findings(
                     affected_elements=[target.id, obstacle.id],
                     measured_value=distance,
                     required_value=config.exit_route_buffer_m,
+                    unit="m",
                     pinch_point=pinch_point,
+                    evidence_geometry=[],
+                    evidence_metrics={},
                     explanation=(
                         f"{obstacle.id} is {distance:.3f} m from {target.id} "
                         f"(must exceed {config.exit_route_buffer_m:.3f} m)."
@@ -147,6 +155,10 @@ def run_all_rules(layout: LayoutDocument, config: RuleConfig) -> list[RuleFindin
                     affected_elements=["CORR-01", "FURN-012"],
                     measured_value=clearance,
                     required_value=config.min_corridor_clearance_m,
+                    unit="m",
+                    pinch_point=None,
+                    evidence_geometry=[],
+                    evidence_metrics={},
                     explanation=(
                         f"CORR-01 clear width is {clearance} m "
                         f"(required {config.min_corridor_clearance_m} m)."
@@ -167,6 +179,10 @@ def run_all_rules(layout: LayoutDocument, config: RuleConfig) -> list[RuleFindin
                     affected_elements=["CORR-01"],
                     measured_value=full_width,
                     required_value=config.min_corridor_clearance_m,
+                    unit="m",
+                    pinch_point=None,
+                    evidence_geometry=[],
+                    evidence_metrics={},
                     explanation=f"CORR-01 clear width is {full_width} m.",
                     layout_version_id=version_id,
                 )
@@ -183,6 +199,12 @@ def run_all_rules(layout: LayoutDocument, config: RuleConfig) -> list[RuleFindin
                     status="PASS",
                     severity="INFO",
                     affected_elements=[room_id, "EXIT-01"],
+                    measured_value=None,
+                    required_value=None,
+                    unit="m",
+                    pinch_point=None,
+                    evidence_geometry=[],
+                    evidence_metrics={},
                     explanation=f"{room_id} can reach EXIT-01.",
                     layout_version_id=version_id,
                 )

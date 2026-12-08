@@ -5,8 +5,8 @@ import pytest
 
 from backend.app.engine.applier import apply_proposal
 from backend.app.models.findings import RuleFinding as ReexportedRuleFinding
-from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
-from backend.tests.mocks import run_all_rules
+from backend.app.models.layout import LayoutDocument, RuleFinding
+from backend.tests.mocks import default_rule_config, run_all_rules
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures" / "layouts"
@@ -20,7 +20,7 @@ def _load_c03_vb() -> LayoutDocument:
 
 def test_canonical_rule_finding_model_is_used():
     assert ReexportedRuleFinding is RuleFinding
-    findings = run_all_rules(_load_c03_vb(), RuleConfig())
+    findings = run_all_rules(_load_c03_vb(), default_rule_config())
     assert findings
     assert all(isinstance(f, RuleFinding) for f in findings)
     assert all(isinstance(f.finding_id, UUID) for f in findings)
@@ -28,7 +28,7 @@ def test_canonical_rule_finding_model_is_used():
 
 def test_c03_mock_initial_overlap_produces_exit_obstruction_failure():
     layout = _load_c03_vb()
-    findings = run_all_rules(layout, RuleConfig())
+    findings = run_all_rules(layout, default_rule_config())
     by_key = {f.finding_key: f for f in findings}
 
     assert "EXIT_OBSTRUCTION:ROUTE-01:FURN-012" in by_key
@@ -48,7 +48,7 @@ def test_c03_mock_move_into_corridor_produces_corridor_clearance_failure():
     )
     assert moved.valid and moved.working_copy is not None
 
-    findings = run_all_rules(moved.working_copy, RuleConfig())
+    findings = run_all_rules(moved.working_copy, default_rule_config())
     by_key = {f.finding_key: f for f in findings}
 
     assert by_key["EXIT_OBSTRUCTION:ROUTE-01:FURN-012"].status == "PASS"
@@ -65,7 +65,7 @@ def test_c03_mock_move_into_room_02_produces_all_passing_findings():
     )
     assert moved.valid and moved.working_copy is not None
 
-    findings = run_all_rules(moved.working_copy, RuleConfig())
+    findings = run_all_rules(moved.working_copy, default_rule_config())
     assert findings
     assert all(f.status == "PASS" for f in findings)
 
@@ -76,7 +76,16 @@ def test_exit_obstruction_orders_routes_and_obstacles_deterministically():
             "layout_version_id": "order-test",
             "version_label": "B",
             "units": "m",
+            "source_units": "m",
+            "unit_resolution_status": "DECLARED",
+            "transform": {
+                "scale_factor_to_m": 1.0,
+                "origin_offset_m": [0.0, 0.0],
+                "rotation_deg": 0.0,
+                "is_mirrored": False,
+            },
             "bounds": [0, 0, 20, 10],
+            "warnings": [],
             "elements": [
                 {
                     "id": "ROUTE-B",
@@ -120,7 +129,7 @@ def test_exit_obstruction_orders_routes_and_obstacles_deterministically():
     )
     findings = [
         f
-        for f in run_all_rules(layout, RuleConfig())
+        for f in run_all_rules(layout, default_rule_config())
         if f.rule_id == "EXIT_OBSTRUCTION"
     ]
     assert [f.finding_key for f in findings] == [
@@ -137,7 +146,16 @@ def test_exit_obstruction_falls_back_to_exit_when_no_route_exists():
             "layout_version_id": "exit-fallback",
             "version_label": "B",
             "units": "m",
+            "source_units": "m",
+            "unit_resolution_status": "DECLARED",
+            "transform": {
+                "scale_factor_to_m": 1.0,
+                "origin_offset_m": [0.0, 0.0],
+                "rotation_deg": 0.0,
+                "is_mirrored": False,
+            },
             "bounds": [0, 0, 10, 10],
+            "warnings": [],
             "elements": [
                 {
                     "id": "EXIT-01",
@@ -157,7 +175,7 @@ def test_exit_obstruction_falls_back_to_exit_when_no_route_exists():
     )
     findings = [
         f
-        for f in run_all_rules(layout, RuleConfig(exit_route_buffer_m=0.5))
+        for f in run_all_rules(layout, default_rule_config(exit_route_buffer_m=0.5))
         if f.rule_id == "EXIT_OBSTRUCTION"
     ]
     assert len(findings) == 1
@@ -173,7 +191,16 @@ def test_exit_obstruction_buffer_boundary_without_diff_epsilon():
                 "layout_version_id": f"buf-{x_start}",
                 "version_label": "B",
                 "units": "m",
+                "source_units": "m",
+                "unit_resolution_status": "DECLARED",
+                "transform": {
+                    "scale_factor_to_m": 1.0,
+                    "origin_offset_m": [0.0, 0.0],
+                    "rotation_deg": 0.0,
+                    "is_mirrored": False,
+                },
                 "bounds": [0, 0, 10, 10],
+                "warnings": [],
                 "elements": [
                     {
                         "id": "ROUTE-01",
@@ -204,16 +231,16 @@ def test_exit_obstruction_buffer_boundary_without_diff_epsilon():
         )
 
     # Touching (distance == 0.0) fails with default buffer 0.0
-    touching = run_all_rules(_make_layout(2.0), RuleConfig(exit_route_buffer_m=0.0))[0]
+    touching = run_all_rules(_make_layout(2.0), default_rule_config(exit_route_buffer_m=0.0))[0]
     assert touching.measured_value == 0.0
     assert touching.status == "FAIL"
 
     # Exact buffer boundary (distance == 0.5 <= 0.5) fails
-    at_boundary = run_all_rules(_make_layout(2.5), RuleConfig(exit_route_buffer_m=0.5))[0]
+    at_boundary = run_all_rules(_make_layout(2.5), default_rule_config(exit_route_buffer_m=0.5))[0]
     assert at_boundary.measured_value == 0.5
     assert at_boundary.status == "FAIL"
 
     # Within 0.005 m above buffer (distance == 0.505 > 0.5) passes (no 0.01 m diff epsilon)
-    just_past = run_all_rules(_make_layout(2.505), RuleConfig(exit_route_buffer_m=0.5))[0]
+    just_past = run_all_rules(_make_layout(2.505), default_rule_config(exit_route_buffer_m=0.5))[0]
     assert just_past.measured_value == pytest.approx(0.505)
     assert just_past.status == "PASS"

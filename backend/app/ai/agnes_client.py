@@ -11,19 +11,19 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from backend.app.ai.context_builder import ProposalContext
-from backend.app.models.verification import ProposalAction
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from backend.app.ai.context_builder import ProposalContext
+from backend.app.models.verification import ProposalAction
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_AGNES_BASE_URL = "https://apihub.agnes-ai.com/v1"
 AGNES_MODEL = "agnes-3.0-flash"
 INITIAL_MAX_TOKENS = 2048
-TRUNCATION_RETRY_MAX_TOKENS = 4096
-MAX_TRANSIENT_RETRIES = 3
-BACKOFF_BASE_SECONDS = (1.0, 2.0, 4.0)
+MAX_TRANSIENT_RETRIES = 2
+BACKOFF_BASE_SECONDS = (1.0, 2.0)
 
 _QUOTA_BILLING_KEYWORDS = (
     "insufficient_quota",
@@ -38,6 +38,10 @@ _QUOTA_BILLING_KEYWORDS = (
 
 class AgnesError(RuntimeError):
     """Base error for Agnes 3.0 Flash client failures."""
+
+    def __init__(self, message: str, *, transient_retries: int = 0) -> None:
+        super().__init__(message)
+        self.transient_retries = transient_retries
 
 
 class AgnesTerminalError(AgnesError):
@@ -103,10 +107,6 @@ def _validate_action_usefulness(proposal: ProposalAction) -> None:
         angle = proposal.angle_deg or 0.0
         if abs(angle) < 1e-4:
             raise ValueError("rotate_element angle_deg cannot be zero")
-    elif proposal.action == "widen_opening":
-        width = proposal.target_width_m or 0.0
-        if width <= 0:
-            raise ValueError("widen_opening target_width_m must be greater than 0")
 
 
 def _build_messages(
@@ -121,34 +121,35 @@ def _build_messages(
         "The layout bounds are hard limits: the complete resulting geometry must remain inside them. "
         "For a move, check every vertex after applying dx and dy. Make the explanation agree with the actual direction and values. "
         "Allowed actions: move_element (dx, dy), rotate_element (angle_deg), "
-        "remove_element (only if movable=true), widen_opening (doors only, target_width_m), "
+        "remove_element (only if movable=true), "
         "flag_for_manual_redesign. "
         "Schema: {\"action\": str, \"element_id\": str, \"dx\": float|null, "
-        "\"dy\": float|null, \"angle_deg\": float|null, \"target_width_m\": float|null, \"reason\": str}."
+        "\"dy\": float|null, \"angle_deg\": float|null, \"reason\": str}."
     )
     user_payload = context.model_dump(mode="json")
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": json.dumps(user_payload)},
     ]
-    if rejected_proposal is not None and validation_feedback:
-        messages.extend(
-            [
+    if validation_feedback:
+        if rejected_proposal is not None:
+            messages.append(
                 {
                     "role": "assistant",
                     "content": json.dumps(rejected_proposal.model_dump(mode="json")),
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        "The deterministic geometry validator rejected that proposal: "
-                        f"{validation_feedback}. Return a different valid proposal. "
-                        "Keep the entire resulting geometry inside the layout bounds. "
-                        "Do not repeat the rejected action. If no safe automatic change fits, "
-                        "use flag_for_manual_redesign. Return only ProposalAction JSON."
-                    ),
-                },
-            ]
+                }
+            )
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "The deterministic validator rejected that prior attempt: "
+                    f"{validation_feedback}. Return a different valid proposal. "
+                    "Keep the entire resulting geometry inside the layout bounds. "
+                    "Do not repeat the rejected output. If no safe automatic change fits, "
+                    "use flag_for_manual_redesign. Return only ProposalAction JSON."
+                ),
+            }
         )
     return messages
 
@@ -210,7 +211,8 @@ class AgnesClient:
                 if attempt >= MAX_TRANSIENT_RETRIES:
                     raise AgnesTransientError(
                         f"Agnes request failed after {retries_used} retries: "
-                        f"{_redact_secret(str(exc), self._api_key)}"
+                        f"{_redact_secret(str(exc), self._api_key)}",
+                        transient_retries=retries_used,
                     ) from exc
                 delay = BACKOFF_BASE_SECONDS[attempt] + self._jitter(0.0, 0.25)
                 retries_used += 1
@@ -220,18 +222,21 @@ class AgnesClient:
             status = response.status_code
             if status in (401, 403):
                 raise AgnesTerminalError(
-                    f"Agnes authentication/access error (HTTP {status})."
+                    f"Agnes authentication/access error (HTTP {status}).",
+                    transient_retries=retries_used,
                 )
             if status == 402 or (
                 status == 429 and _is_quota_or_billing_error(status, response.text)
             ):
                 raise AgnesTerminalError(
-                    f"Agnes free quota exhausted or billing required (HTTP {status})."
+                    f"Agnes free quota exhausted or billing required (HTTP {status}).",
+                    transient_retries=retries_used,
                 )
             if status == 429 or status >= 500:
                 if attempt >= MAX_TRANSIENT_RETRIES:
                     raise AgnesTransientError(
-                        f"Agnes transient error HTTP {status} after {retries_used} retries."
+                        f"Agnes transient error HTTP {status} after {retries_used} retries.",
+                        transient_retries=retries_used,
                     )
                 delay = BACKOFF_BASE_SECONDS[attempt] + self._jitter(0.0, 0.25)
                 retries_used += 1
@@ -240,55 +245,16 @@ class AgnesClient:
             if status >= 400:
                 summary = _redact_secret(response.text[:200], self._api_key)
                 raise AgnesTerminalError(
-                    f"Agnes request rejected (HTTP {status}): {summary}"
+                    f"Agnes request rejected (HTTP {status}): {summary}",
+                    transient_retries=retries_used,
                 )
 
             return response.json(), retries_used
 
-        raise AgnesTransientError("Agnes transient retry loop exhausted.")
-
-    def _call_with_truncation_retry(
-        self,
-        client: httpx.Client,
-        messages: list[dict[str, str]],
-    ) -> tuple[str, dict[str, int], int, bool]:
-        total_retries = 0
-        truncation_retried = False
-
-        for max_tokens in (INITIAL_MAX_TOKENS, TRUNCATION_RETRY_MAX_TOKENS):
-            data, retries = self._post_with_transient_retries(
-                client, messages, max_tokens
-            )
-            total_retries += retries
-
-            choices = data.get("choices") or []
-            if not choices:
-                raise AgnesResponseError("Agnes response missing choices[0].")
-
-            choice = choices[0]
-            finish_reason = choice.get("finish_reason")
-            content = (choice.get("message") or {}).get("content") or ""
-            raw_usage = data.get("usage") or {}
-            usage = {
-                k: int(v)
-                for k, v in raw_usage.items()
-                if isinstance(v, (int, float))
-            }
-
-            if finish_reason == "length":
-                if max_tokens == INITIAL_MAX_TOKENS:
-                    truncation_retried = True
-                    continue
-                raise AgnesResponseError(
-                    "Agnes response remained truncated at max_tokens=4096."
-                )
-
-            if not content.strip():
-                raise AgnesResponseError("Agnes response content was empty.")
-
-            return content, usage, total_retries, truncation_retried
-
-        raise AgnesResponseError("Agnes response truncated.")
+        raise AgnesTransientError(
+            "Agnes transient retry loop exhausted.",
+            transient_retries=retries_used,
+        )
 
     def propose_fix(
         self,
@@ -297,7 +263,12 @@ class AgnesClient:
         rejected_proposal: ProposalAction | None = None,
         validation_feedback: str | None = None,
     ) -> AgnesProposalResponse:
-        """Request a schema-valid ProposalAction from Agnes 3.0 Flash."""
+        """Request one schema-valid ProposalAction from Agnes 3.0 Flash.
+
+        Makes a single provider call (plus at most MAX_TRANSIENT_RETRIES transport retries).
+        Malformed or invalid model outputs raise AgnesResponseError immediately so the
+        server-owned run loop can record the visible failed proposal attempt.
+        """
         if not self._api_key:
             raise AgnesTerminalError(
                 "AGNES_API_KEY is not configured; cannot call Agnes 3.0 Flash."
@@ -307,64 +278,49 @@ class AgnesClient:
         owns_client = self._http_client is None
         client = self._http_client or httpx.Client(timeout=30.0)
 
-        total_retries = 0
-        truncation_retried = False
-        repair_attempted = False
-
         try:
-            content, usage, retries, trunc = self._call_with_truncation_retry(
-                client, messages
+            data, retries = self._post_with_transient_retries(
+                client, messages, INITIAL_MAX_TOKENS
             )
-            total_retries += retries
-            truncation_retried = truncation_retried or trunc
-
-            try:
-                proposal = ProposalAction.model_validate_json(_extract_json_text(content))
-                _validate_action_usefulness(proposal)
-            except (ValidationError, ValueError, json.JSONDecodeError) as first_err:
-                repair_attempted = True
-                repair_messages = [
-                    *messages,
-                    {"role": "assistant", "content": content},
-                    {
-                        "role": "user",
-                        "content": (
-                            "Your previous output was not a valid or useful ProposalAction JSON. "
-                            f"Validation error: {first_err}. "
-                            "Return ONLY one valid JSON object matching ProposalAction with a non-zero change, "
-                            "or choose action 'flag_for_manual_redesign'."
-                        ),
-                    },
-                ]
-                repaired_content, repair_usage, repair_retries, repair_trunc = (
-                    self._call_with_truncation_retry(client, repair_messages)
-                )
-                total_retries += repair_retries
-                truncation_retried = truncation_retried or repair_trunc
-                usage = repair_usage
-                try:
-                    proposal = ProposalAction.model_validate_json(
-                        _extract_json_text(repaired_content)
-                    )
-                    _validate_action_usefulness(proposal)
-                except (ValidationError, ValueError, json.JSONDecodeError) as second_err:
-                    logger.warning(
-                        "Agnes repair failed (%s); falling back to flag_for_manual_redesign",
-                        second_err,
-                    )
-                    target_id = (
-                        context.target_finding.affected_elements[-1]
-                        if context.target_finding.affected_elements
-                        else "UNKNOWN"
-                    )
-                    proposal = ProposalAction(
-                        action="flag_for_manual_redesign",
-                        element_id=target_id,
-                        reason=f"Automated repair fallback after invalid proposal: {second_err}",
-                    )
         finally:
             if owns_client:
                 client.close()
+
+        choices = data.get("choices") or []
+        if not choices:
+            raise AgnesResponseError(
+                "Agnes response missing choices[0].", transient_retries=retries
+            )
+
+        choice = choices[0]
+        finish_reason = choice.get("finish_reason")
+        content = (choice.get("message") or {}).get("content") or ""
+        raw_usage = data.get("usage") or {}
+        usage = {
+            k: int(v)
+            for k, v in raw_usage.items()
+            if isinstance(v, (int, float))
+        }
+
+        if finish_reason == "length":
+            raise AgnesResponseError(
+                f"Agnes response truncated at max_tokens={INITIAL_MAX_TOKENS}.",
+                transient_retries=retries,
+            )
+
+        if not content.strip():
+            raise AgnesResponseError(
+                "Agnes response content was empty.", transient_retries=retries
+            )
+
+        try:
+            proposal = ProposalAction.model_validate_json(_extract_json_text(content))
+            _validate_action_usefulness(proposal)
+        except (ValidationError, ValueError, json.JSONDecodeError) as err:
+            raise AgnesResponseError(
+                f"Invalid ProposalAction JSON: {err}",
+                transient_retries=retries,
+            ) from err
 
         cost_status = (
             "free_hackathon_quota" if self._confirmed_free_quota else "unconfirmed"
@@ -372,13 +328,12 @@ class AgnesClient:
         estimated_cost = 0.0 if self._confirmed_free_quota else None
 
         logger.info(
-            "agnes_call model=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s retries=%d repair=%s cost_status=%s",
+            "agnes_call model=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s retries=%d cost_status=%s",
             AGNES_MODEL,
             usage.get("prompt_tokens", 0),
             usage.get("completion_tokens", 0),
             usage.get("total_tokens", 0),
-            total_retries,
-            repair_attempted,
+            retries,
             cost_status,
         )
 
@@ -386,9 +341,9 @@ class AgnesClient:
             proposal=proposal,
             model=AGNES_MODEL,
             usage=usage,
-            transient_retries=total_retries,
-            repair_attempted=repair_attempted,
-            truncation_retried=truncation_retried,
+            transient_retries=retries,
+            repair_attempted=False,
+            truncation_retried=False,
             cost_status=cost_status,
             estimated_cost_usd=estimated_cost,
         )

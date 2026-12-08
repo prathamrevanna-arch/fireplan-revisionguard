@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from backend.app.db import connect
 from backend.app.engine.geometry import GeometryValidationError, validate_geometry
+from backend.app.engine.profiles import get_demo_profile, list_demo_profiles
 from backend.app.importers.dxf_importer import (
     MAX_DXF_BYTES,
     DxfImportError,
@@ -24,14 +25,19 @@ from backend.app.importers.dxf_importer import (
     import_staged_dxf,
     stage_dxf,
 )
-from backend.app.models.layout import ElementType, LayoutDocument, RuleConfig
+from backend.app.models.layout import (
+    ElementType,
+    LayoutDocument,
+    ProfileVersion,
+    RuleConfig,
+)
 
 router = APIRouter()
 
 
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1)
-    rule_config: RuleConfig = Field(default_factory=RuleConfig)
+    profile_version_id: str | None = Field(default=None, min_length=1)
 
 
 class LayoutUpload(BaseModel):
@@ -65,18 +71,34 @@ class DxfImportRequest(BaseModel):
         return value
 
 
+@router.get("/profiles", response_model=list[ProfileVersion])
+def get_profiles() -> list[ProfileVersion]:
+    return list_demo_profiles()
+
+
 @router.post("/projects", status_code=201)
 def create_project(payload: ProjectCreate):
     pid = str(uuid.uuid4())
+    profile = None
+    if payload.profile_version_id is not None:
+        profile = get_demo_profile(payload.profile_version_id)
+        if profile is None:
+            raise HTTPException(
+                422, f"Unknown profile_version_id: {payload.profile_version_id}"
+            )
+    rule_config_json = (
+        profile.rule_config.model_dump_json() if profile is not None else "{}"
+    )
     with connect() as db:
         db.execute(
-            "INSERT INTO projects(project_id,name,rule_config_json) VALUES(?,?,?)",
-            (pid, payload.name, payload.rule_config.model_dump_json()),
+            "INSERT INTO projects(project_id,name,rule_config_json,profile_version_id) VALUES(?,?,?,?)",
+            (pid, payload.name, rule_config_json, payload.profile_version_id),
         )
     return {
         "project_id": pid,
         "name": payload.name,
-        "rule_config": payload.rule_config,
+        "profile_version_id": payload.profile_version_id,
+        "rule_config": profile.rule_config if profile is not None else None,
         "created_at": datetime.now(UTC).isoformat(),
     }
 
@@ -94,10 +116,13 @@ def get_project(project_id: str):
             (project_id,),
         ).fetchall()
     latest = {row["version_label"]: row["layout_version_id"] for row in versions}
+    profile_id = p["profile_version_id"]
+    profile = get_demo_profile(profile_id) if profile_id else None
     return {
         "project_id": p["project_id"],
         "name": p["name"],
-        "rule_config": json.loads(p["rule_config_json"]),
+        "profile_version_id": profile_id,
+        "rule_config": profile.rule_config if profile is not None else None,
         "layout_a_version_id": latest.get("A"),
         "layout_b_version_id": latest.get("B"),
     }
@@ -144,6 +169,7 @@ def upload_layout(project_id: str, payload: LayoutUpload):
     }
 
 
+# Deferred post-demo: DXF inspection/import routes are excluded from the demo UI.
 @router.post("/projects/{project_id}/layouts/dxf/inspect")
 def inspect_dxf_upload(project_id: str, file: Annotated[UploadFile, File()]):
     get_project(project_id)

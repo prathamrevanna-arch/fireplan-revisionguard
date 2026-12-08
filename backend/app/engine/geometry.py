@@ -4,7 +4,7 @@ from shapely import make_valid
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
-from backend.app.models.layout import GeometrySpec, LayoutDocument
+from backend.app.models.layout import GeometryConfig, GeometrySpec, LayoutDocument
 
 
 class GeometryValidationError(ValueError):
@@ -50,11 +50,19 @@ def from_shapely(geometry: BaseGeometry) -> GeometrySpec:
     )
 
 
-def validate_geometry(layout: LayoutDocument) -> tuple[LayoutDocument, list[str]]:
-    """Validate a copy of the layout; reject empty or multi-piece repairs."""
+def validate_geometry(
+    layout: LayoutDocument,
+    geometry_config: GeometryConfig | None = None,
+) -> tuple[LayoutDocument, list[str]]:
+    """Validate a copy of the layout; reject empty, multi-piece, or high-drift repairs."""
     normalized = layout.model_copy(deep=True)
     warnings = list(normalized.warnings)
     min_x, min_y, max_x, max_y = normalized.bounds
+    area_tol = (
+        geometry_config.repair_area_tolerance_ratio
+        if geometry_config is not None
+        else 0.01
+    )
 
     for element in normalized.elements:
         geometry = to_shapely(element.geometry)
@@ -69,6 +77,7 @@ def validate_geometry(layout: LayoutDocument) -> tuple[LayoutDocument, list[str]
             )
 
         if not geometry.is_valid:
+            original_area = float(geometry.area) if geometry.geom_type == "Polygon" else None
             repaired = make_valid(geometry, method="structure", keep_collapsed=False)
             # The shared schema represents one point, line, or polygon per element.
             # Keep every floor-plan component safe: never silently drop a smaller part.
@@ -80,6 +89,16 @@ def validate_geometry(layout: LayoutDocument) -> tuple[LayoutDocument, list[str]
                 raise GeometryValidationError(
                     f"Element {element.id} cannot be repaired as one valid {geometry.geom_type}; review the source geometry"
                 )
+            if geometry.geom_type == "Polygon":
+                if original_area is None or original_area <= 0:
+                    raise GeometryValidationError(
+                        f"Element {element.id} has zero or undefined original polygon area and cannot be repaired"
+                    )
+                rel_change = abs(float(repaired.area) - original_area) / original_area
+                if rel_change > area_tol:
+                    raise GeometryValidationError(
+                        f"Element {element.id} polygon repair changed area by {rel_change:.1%}, exceeding the {area_tol:.0%} tolerance"
+                    )
             try:
                 element.geometry = from_shapely(repaired)
             except GeometryValidationError as exc:

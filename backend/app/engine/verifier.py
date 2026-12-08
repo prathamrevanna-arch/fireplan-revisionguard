@@ -15,6 +15,8 @@ RulesRunner = Callable[[LayoutDocument, RuleConfig], list[RuleFinding]]
 IMPROVEMENT_DIRECTION: dict[str, Literal["higher", "lower"]] = {
     "CORRIDOR_CLEARANCE": "higher",
     "EXIT_OBSTRUCTION": "higher",
+    "R04": "higher",
+    "R07": "higher",
 }
 
 _IMPROVEMENT_EPSILON = 1e-9

@@ -15,7 +15,10 @@ export interface ElementProperties {
   width_m?: number | null;
   connects?: [string, string] | null;
   occupiable?: boolean | null;
+  occupancy_count?: number | null;
+  swing_direction?: "INWARD" | "OUTWARD_TO_EXIT" | "UNKNOWN" | null;
   spine?: Point2D[] | null;
+  equipment_kind?: string | null;
   [key: string]: unknown;
 }
 
@@ -25,6 +28,16 @@ export interface SourceRef {
   handle?: string | null;
   confidence: number;
   [key: string]: unknown;
+}
+
+export type SourceUnits = "mm" | "cm" | "m" | "ft" | "in" | "UNKNOWN";
+export type UnitResolutionStatus = "DECLARED" | "CONFIRMED_IN_PREFLIGHT" | "UNRESOLVED";
+
+export interface SourceTransform {
+  scale_factor_to_m: number;
+  origin_offset_m: Point2D;
+  rotation_deg: number;
+  is_mirrored: boolean;
 }
 
 export interface LayoutElement {
@@ -39,18 +52,51 @@ export interface LayoutDocument {
   layout_version_id: string;
   version_label: VersionLabel;
   units: "m";
+  source_units: SourceUnits;
+  unit_resolution_status: UnitResolutionStatus;
+  transform: SourceTransform;
   bounds: [number, number, number, number];
   elements: LayoutElement[];
   warnings: string[];
 }
 
 export interface RuleConfig {
-  min_corridor_clearance_m: number;
-  min_door_width_m: number;
-  exit_route_buffer_m: number;
+  min_plan_extent_m: number | null;
+  max_plan_extent_m: number | null;
+  min_corridor_clearance_m: number | null;
+  critical_width_ratio: number | null;
+  max_travel_distance_m: number | null;
+  max_dead_end_m: number | null;
+  min_door_width_m: number | null;
+  outward_swing_occupancy_threshold: number | null;
+  two_exit_min_occupancy: number | null;
+  two_exit_min_area_m2: number | null;
+  min_exit_remoteness_ratio: number | null;
+  exit_route_buffer_m: number | null;
+  max_equipment_access_distance_by_kind_m: Record<string, number>;
+  equipment_path_model_version: string | null;
+}
+
+export interface GeometryConfig {
+  precision_m: number;
+  revision_diff_epsilon_m: number;
+  door_corridor_snap_tolerance_m: number;
+  corridor_max_sample_step_m: number;
+  junction_exclusion_radius_m: number;
+  width_tolerance_m: number;
+  distance_tolerance_m: number;
+  min_polygon_area_m2: number;
+  repair_area_tolerance_ratio: number;
 }
 
 export type RuleFindingStatus = "PASS" | "FAIL" | "INDETERMINATE" | "NOT_APPLICABLE";
+export type MeasurementUnit = "m" | "m2" | "ratio" | "count";
+
+export interface FindingEvidenceGeometry {
+  role: string;
+  geometry: GeometrySpec;
+  element_ids: string[];
+}
 
 export interface RuleFinding {
   finding_id: string;
@@ -61,10 +107,65 @@ export interface RuleFinding {
   affected_elements: string[];
   measured_value: number | null;
   required_value: number | null;
-  unit: "m";
+  unit: MeasurementUnit;
   pinch_point: Point2D | null;
+  evidence_geometry: FindingEvidenceGeometry[];
+  evidence_metrics: Record<string, number | string | boolean | null>;
   explanation: string;
   layout_version_id: string;
+}
+
+export type RuleEvaluationStatus =
+  | "PASS"
+  | "FAIL"
+  | "INDETERMINATE"
+  | "NOT_APPLICABLE"
+  | "NOT_EVALUATED";
+
+export interface RuleSubjectResult {
+  subject_id: string;
+  status: RuleEvaluationStatus;
+  finding_keys: string[];
+}
+
+export interface RuleEvaluation {
+  rule_id: string;
+  status: RuleEvaluationStatus;
+  not_evaluated_reason: string | null;
+  findings: RuleFinding[];
+  subject_results: RuleSubjectResult[];
+}
+
+export interface ProfileVersion {
+  profile_version_id: string;
+  name: string;
+  version_number: number;
+  rule_config_version: string;
+  geometry_config_version: string;
+  jurisdiction: string | null;
+  code_edition: string | null;
+  verification_status: "ILLUSTRATIVE_UNVERIFIED" | "PROFESSIONALLY_REVIEWED";
+  enabled_rule_ids: string[];
+  rule_config: RuleConfig;
+  geometry_config: GeometryConfig;
+}
+
+export type AssessmentOutcome =
+  | "INVALID_INPUT_BLOCKED"
+  | "CRITICAL_EGRESS_VIOLATION"
+  | "HIGH_EGRESS_VIOLATION"
+  | "SUPPLEMENTAL_FIRE_SAFETY_FINDINGS"
+  | "INCOMPLETE_REVIEW"
+  | "REVIEW_REQUIRED_WARNINGS"
+  | "NO_VIOLATIONS_IN_EVALUATED_CHECKS";
+
+export interface AssessmentResult {
+  layout_version_id: string;
+  profile_version_id: string;
+  outcome: AssessmentOutcome;
+  rule_evaluations: RuleEvaluation[];
+  findings: RuleFinding[];
+  warnings: string[];
 }
 
 export type VerificationStatus =
@@ -90,7 +191,6 @@ export type ProposalActionType =
   | "move_element"
   | "rotate_element"
   | "remove_element"
-  | "widen_opening"
   | "flag_for_manual_redesign";
 
 export interface ProposalAction {
@@ -99,8 +199,45 @@ export interface ProposalAction {
   dx?: number | null;
   dy?: number | null;
   angle_deg?: number | null;
-  target_width_m?: number | null;
   reason?: string;
+}
+
+export interface AgnesRunAttempt {
+  attempt_number: number;
+  status: string;
+  proposal: ProposalAction | null;
+  feedback: string | null;
+  transport_retries: number;
+  after_assessment: AssessmentResult | null;
+  verification: VerificationResult | null;
+}
+
+export interface ProposalVerificationResponse {
+  verification_id: string;
+  proposal_id: string;
+  finding_id: string;
+  iteration: number;
+  profile_version_id: string;
+  proposal: ProposalAction | null;
+  verification: VerificationResult;
+  working_copy: LayoutDocument;
+  before_findings: RuleFinding[];
+  after_findings: RuleFinding[];
+  before_assessment: AssessmentResult | null;
+  after_assessment: AssessmentResult | null;
+}
+
+export interface AgnesRunResponse {
+  run_id: string;
+  profile_version_id: string;
+  objective: string;
+  result: ProposalVerificationResponse | null;
+  attempts: AgnesRunAttempt[];
+  total_transport_retries: number;
+  model: string | null;
+  usage: Record<string, number>;
+  cost_status: string | null;
+  stop_reason: string | null;
 }
 
 export type ApprovalDecision = "APPROVED" | "REJECTED";

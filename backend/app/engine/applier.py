@@ -5,7 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 from pydantic import ValidationError
-from shapely.affinity import rotate, scale, translate
+from shapely.affinity import rotate, translate
 
 from backend.app.engine.geometry import (
     GeometryValidationError,
@@ -13,12 +13,12 @@ from backend.app.engine.geometry import (
     to_shapely,
     validate_geometry,
 )
-from backend.app.models.layout import GeometrySpec, LayoutDocument, LayoutElement
+from backend.app.models.layout import LayoutDocument
 from backend.app.models.verification import ApplyResult, ProposalAction
 
 
 def _has_extra_params(action: ProposalAction, allowed: set[str]) -> str | None:
-    optional_fields = ("dx", "dy", "angle_deg", "target_width_m")
+    optional_fields = ("dx", "dy", "angle_deg")
     unexpected = [
         name
         for name in optional_fields
@@ -33,53 +33,6 @@ def _require_finite(name: str, value: float | None) -> float:
     if value is None or isinstance(value, bool) or not math.isfinite(value):
         raise ValueError(f"Parameter '{name}' must be a finite number")
     return float(value)
-
-
-def _widen_door(element: LayoutElement, target_width_m: float) -> None:
-    if element.geometry.kind == "linestring":
-        coords = element.geometry.coordinates
-        x0, y0 = float(coords[0][0]), float(coords[0][1])
-        x1, y1 = float(coords[-1][0]), float(coords[-1][1])
-        dx = x1 - x0
-        dy = y1 - y0
-        length = math.hypot(dx, dy)
-        if length <= 1e-9:
-            raise ValueError(f"Door '{element.id}' has zero-length centerline")
-        mx = (x0 + x1) / 2.0
-        my = (y0 + y1) / 2.0
-        half = target_width_m / 2.0
-        ux = dx / length
-        uy = dy / length
-        element.geometry = GeometrySpec(
-            kind="linestring",
-            coordinates=[
-                [round(mx - half * ux, 6), round(my - half * uy, 6)],
-                [round(mx + half * ux, 6), round(my + half * uy, 6)],
-            ],
-        )
-        element.properties.width_m = target_width_m
-        return
-
-    if element.geometry.kind == "polygon":
-        geom = to_shapely(element.geometry)
-        min_x, min_y, max_x, max_y = geom.bounds
-        span_x = max_x - min_x
-        span_y = max_y - min_y
-        if span_x >= span_y:
-            if span_x <= 1e-9:
-                raise ValueError(f"Door '{element.id}' has degenerate width")
-            widened = scale(geom, xfact=target_width_m / span_x, yfact=1.0, origin="centroid")
-        else:
-            if span_y <= 1e-9:
-                raise ValueError(f"Door '{element.id}' has degenerate width")
-            widened = scale(geom, xfact=1.0, yfact=target_width_m / span_y, origin="centroid")
-        element.geometry = from_shapely(widened)
-        element.properties.width_m = target_width_m
-        return
-
-    raise ValueError(
-        f"Door '{element.id}' must have linestring or polygon geometry to widen"
-    )
 
 
 def apply_proposal(
@@ -155,22 +108,6 @@ def apply_proposal(
                     error=f"Element '{target.id}' is not movable and cannot be removed",
                 )
             working_copy.elements.pop(target_index)
-
-        elif action.action == "widen_opening":
-            if err := _has_extra_params(action, {"target_width_m"}):
-                return ApplyResult(valid=False, error=err)
-            if target.type != "door":
-                return ApplyResult(
-                    valid=False,
-                    error=f"widen_opening is only permitted on door elements, got '{target.type}'",
-                )
-            target_width_m = _require_finite("target_width_m", action.target_width_m)
-            if target_width_m <= 0:
-                return ApplyResult(
-                    valid=False,
-                    error="Parameter 'target_width_m' must be greater than 0",
-                )
-            _widen_door(target, target_width_m)
 
         elif action.action == "flag_for_manual_redesign":
             if err := _has_extra_params(action, set()):

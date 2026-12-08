@@ -5,6 +5,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
 from backend.app.ai.agnes_client import (
     AgnesClient,
     AgnesResponseError,
@@ -18,26 +21,47 @@ from backend.app.ai.context_builder import (
 )
 from backend.app.db import connect
 from backend.app.engine.applier import apply_proposal
-from backend.app.engine.verifier import RulesRunner, evaluate_verification
-from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
+from backend.app.engine.profiles import get_demo_profile
+from backend.app.engine.rules import assess_layout
+from backend.app.engine.verifier import evaluate_verification
+from backend.app.models.layout import (
+    AssessmentResult,
+    LayoutDocument,
+    RuleFinding,
+)
 from backend.app.models.verification import ProposalAction, VerificationResult
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter()
 MAX_VERIFICATION_ITERATIONS = MAX_PRIOR_ATTEMPTS
 
 
-class ProposeResponse(BaseModel):
+class AgnesRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    proposal_id: str
-    finding_id: str
-    iteration: int
-    proposal: ProposalAction
-    model: str
-    usage: dict[str, int] = Field(default_factory=dict)
-    cost_status: str
+    layout_version_id: str = Field(min_length=1)
+    target_finding_key: str = Field(min_length=1)
+    objective: str = Field(min_length=1)
+    profile_version_id: str = Field(min_length=1)
+
+    @field_validator("objective")
+    @classmethod
+    def objective_must_not_be_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("objective must not be blank")
+        return stripped
+
+
+class AgnesRunAttempt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attempt_number: int
+    status: str
+    proposal: ProposalAction | None = None
+    feedback: str | None = None
+    transport_retries: int = 0
+    after_assessment: AssessmentResult | None = None
+    verification: VerificationResult | None = None
 
 
 class VerifyResponse(BaseModel):
@@ -47,10 +71,29 @@ class VerifyResponse(BaseModel):
     proposal_id: str
     finding_id: str
     iteration: int
+    profile_version_id: str
+    proposal: ProposalAction | None = None
     verification: VerificationResult
     working_copy: LayoutDocument
     before_findings: list[RuleFinding]
     after_findings: list[RuleFinding]
+    before_assessment: AssessmentResult | None = None
+    after_assessment: AssessmentResult | None = None
+
+
+class AgnesRunResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    profile_version_id: str
+    objective: str
+    result: VerifyResponse | None = None
+    attempts: list[AgnesRunAttempt] = Field(default_factory=list)
+    total_transport_retries: int = 0
+    model: str | None = None
+    usage: dict[str, int] = Field(default_factory=dict)
+    cost_status: str | None = None
+    stop_reason: str | None = None
 
 
 class ApprovalCreate(BaseModel):
@@ -74,265 +117,442 @@ def get_agnes_client() -> AgnesClient:
     return AgnesClient()
 
 
-def get_rules_runner() -> RulesRunner:
-    from backend.app.engine.rules import run_all_rules
+def _persist_attempt(
+    *,
+    run_id: str,
+    attempt: AgnesRunAttempt,
+    proposal_id: str | None = None,
+    verification_id: str | None = None,
+) -> None:
+    attempt_id = str(uuid.uuid4())
+    with connect() as db:
+        db.execute(
+            """
+            INSERT INTO agnes_run_attempts(
+                attempt_id,
+                run_id,
+                attempt_number,
+                status,
+                proposal_id,
+                verification_id,
+                proposal_json,
+                feedback,
+                transport_retries,
+                after_assessment_json,
+                verification_json
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                attempt_id,
+                run_id,
+                attempt.attempt_number,
+                attempt.status,
+                proposal_id,
+                verification_id,
+                attempt.proposal.model_dump_json() if attempt.proposal is not None else None,
+                attempt.feedback,
+                attempt.transport_retries,
+                (
+                    attempt.after_assessment.model_dump_json()
+                    if attempt.after_assessment is not None
+                    else None
+                ),
+                (
+                    attempt.verification.model_dump_json()
+                    if attempt.verification is not None
+                    else None
+                ),
+            ),
+        )
 
-    return run_all_rules
+
+def _finalize_run(response: AgnesRunResponse) -> AgnesRunResponse:
+    with connect() as db:
+        db.execute(
+            """
+            UPDATE agnes_runs
+            SET best_verification_id = ?,
+                total_transport_retries = ?,
+                model = ?,
+                usage_json = ?,
+                cost_status = ?,
+                stop_reason = ?,
+                response_json = ?
+            WHERE run_id = ?
+            """,
+            (
+                response.result.verification_id if response.result is not None else None,
+                response.total_transport_retries,
+                response.model,
+                json.dumps(response.usage),
+                response.cost_status,
+                response.stop_reason,
+                response.model_dump_json(),
+                response.run_id,
+            ),
+        )
+    return response
 
 
-def _load_prior_attempts(db, finding_id: str) -> tuple[list[PriorAttempt], int, int]:
-    rows = db.execute(
-        """
-        SELECT p.proposal_id, p.proposal_json, v.verification_json
-        FROM proposals p
-        LEFT JOIN verifications v ON v.proposal_id = p.proposal_id
-        WHERE p.finding_id = ?
-        ORDER BY p.created_at ASC, p.proposal_id ASC
-        """,
-        (finding_id,),
-    ).fetchall()
+@router.post("/agnes/runs", status_code=201, response_model=AgnesRunResponse)
+def run_agnes_cycle(
+    payload: AgnesRunRequest,
+    agnes_client: Annotated[AgnesClient, Depends(get_agnes_client)],
+):
+    profile = get_demo_profile(payload.profile_version_id)
+    if profile is None:
+        raise HTTPException(422, f"Unknown profile_version_id: {payload.profile_version_id}")
 
-    attempts: list[PriorAttempt] = []
-    verified_count = 0
-    for row in rows:
-        if row["verification_json"] is None:
+    with connect() as db:
+        layout_row = db.execute(
+            "SELECT * FROM layout_versions WHERE layout_version_id = ?",
+            (payload.layout_version_id,),
+        ).fetchone()
+        if layout_row is None:
+            raise HTTPException(404, "Layout version not found")
+        project_id = layout_row["project_id"]
+        project_row = db.execute(
+            "SELECT profile_version_id FROM projects WHERE project_id = ?",
+            (project_id,),
+        ).fetchone()
+        if project_row is not None and project_row["profile_version_id"]:
+            if project_row["profile_version_id"] != payload.profile_version_id:
+                raise HTTPException(
+                    422,
+                    f"Requested profile_version_id '{payload.profile_version_id}' does not match project profile '{project_row['profile_version_id']}'.",
+                )
+        elif project_row is not None:
+            db.execute(
+                "UPDATE projects SET profile_version_id = ?, rule_config_json = ? WHERE project_id = ?",
+                (profile.profile_version_id, profile.rule_config.model_dump_json(), project_id),
+            )
+
+    run_id = str(uuid.uuid4())
+    layout = LayoutDocument.model_validate_json(layout_row["layout_json"])
+    before_assessment = assess_layout(layout, profile)
+
+    if before_assessment.outcome == "INVALID_INPUT_BLOCKED":
+        initial_response = AgnesRunResponse(
+            run_id=run_id,
+            profile_version_id=profile.profile_version_id,
+            objective=payload.objective,
+            result=None,
+            attempts=[],
+            stop_reason="INVALID_INPUT_BLOCKED: source plan failed unit or geometry validation and requires reviewer input.",
+        )
+        with connect() as db:
+            db.execute(
+                """
+                INSERT INTO agnes_runs(
+                    run_id, project_id, layout_version_id, profile_version_id,
+                    target_finding_key, objective, stop_reason, response_json
+                ) VALUES(?,?,?,?,?,?,?,?)
+                """,
+                (
+                    run_id,
+                    project_id,
+                    layout.layout_version_id,
+                    profile.profile_version_id,
+                    payload.target_finding_key,
+                    payload.objective,
+                    initial_response.stop_reason,
+                    initial_response.model_dump_json(),
+                ),
+            )
+        return initial_response
+
+    target_finding = next(
+        (f for f in before_assessment.findings if f.finding_key == payload.target_finding_key),
+        None,
+    )
+    if target_finding is None:
+        raise HTTPException(
+            422, f"Target finding '{payload.target_finding_key}' not found in assessment."
+        )
+
+    with connect() as db:
+        existing = db.execute(
+            "SELECT finding_id FROM rule_findings WHERE project_id = ? AND layout_version_id = ? AND finding_key = ? ORDER BY rowid DESC LIMIT 1",
+            (project_id, layout.layout_version_id, target_finding.finding_key),
+        ).fetchone()
+        if existing is not None:
+            target_finding_id = existing["finding_id"]
+        else:
+            target_finding_id = str(target_finding.finding_id)
+            db.execute(
+                "INSERT INTO rule_findings(finding_id, finding_key, project_id, layout_version_id, finding_json) VALUES(?,?,?,?,?)",
+                (
+                    target_finding_id,
+                    target_finding.finding_key,
+                    project_id,
+                    layout.layout_version_id,
+                    target_finding.model_dump_json(),
+                ),
+            )
+        placeholder_resp = AgnesRunResponse(
+            run_id=run_id,
+            profile_version_id=profile.profile_version_id,
+            objective=payload.objective,
+        )
+        db.execute(
+            """
+            INSERT INTO agnes_runs(
+                run_id, project_id, layout_version_id, profile_version_id,
+                target_finding_key, objective, response_json
+            ) VALUES(?,?,?,?,?,?,?)
+            """,
+            (
+                run_id,
+                project_id,
+                layout.layout_version_id,
+                profile.profile_version_id,
+                payload.target_finding_key,
+                payload.objective,
+                placeholder_resp.model_dump_json(),
+            ),
+        )
+
+    if target_finding.status == "INDETERMINATE":
+        return _finalize_run(
+            AgnesRunResponse(
+                run_id=run_id,
+                profile_version_id=profile.profile_version_id,
+                objective=payload.objective,
+                result=None,
+                attempts=[],
+                stop_reason="INDETERMINATE_TARGET: target finding is indeterminate and requires reviewer input.",
+            )
+        )
+
+    attempts: list[AgnesRunAttempt] = []
+    prior_attempts: list[PriorAttempt] = []
+    best_result: VerifyResponse | None = None
+    best_rank = 0
+    total_transport_retries = 0
+    total_usage: dict[str, int] = {}
+    last_model: str | None = None
+    last_cost_status: str | None = None
+    stop_reason: str | None = None
+    rejected_proposal: ProposalAction | None = None
+    validation_feedback: str | None = None
+
+    for attempt_num in range(1, MAX_VERIFICATION_ITERATIONS + 1):
+        context = build_proposal_context(
+            layout=layout,
+            finding=target_finding,
+            rule_config=profile.rule_config,
+            prior_attempts=prior_attempts,
+            objective=payload.objective,
+        )
+        try:
+            agnes_resp = agnes_client.propose_fix(
+                context,
+                rejected_proposal=rejected_proposal,
+                validation_feedback=validation_feedback,
+            )
+        except AgnesResponseError as exc:
+            retries_used = getattr(exc, "transient_retries", 0)
+            total_transport_retries += retries_used
+            feedback_msg = str(exc)
+            invalid_attempt = AgnesRunAttempt(
+                attempt_number=attempt_num,
+                status="INVALID_PROPOSAL",
+                proposal=None,
+                feedback=feedback_msg,
+                transport_retries=retries_used,
+                after_assessment=None,
+                verification=None,
+            )
+            attempts.append(invalid_attempt)
+            _persist_attempt(run_id=run_id, attempt=invalid_attempt)
+            rejected_proposal = None
+            validation_feedback = feedback_msg
+            stop_reason = f"INVALID_PROPOSAL: {feedback_msg}"
             continue
-        verified_count += 1
-        proposal = ProposalAction.model_validate_json(row["proposal_json"])
-        v_data = json.loads(row["verification_json"])
-        verification = VerificationResult.model_validate(v_data["verification"])
-        attempts.append(
+        except (AgnesTerminalError, AgnesTransientError) as exc:
+            retries_used = getattr(exc, "transient_retries", 0)
+            total_transport_retries += retries_used
+            err_msg = str(exc)
+            failed_attempt = AgnesRunAttempt(
+                attempt_number=attempt_num,
+                status="PROVIDER_ERROR",
+                proposal=None,
+                feedback=err_msg,
+                transport_retries=retries_used,
+                after_assessment=None,
+                verification=None,
+            )
+            attempts.append(failed_attempt)
+            _persist_attempt(run_id=run_id, attempt=failed_attempt)
+            _finalize_run(
+                AgnesRunResponse(
+                    run_id=run_id,
+                    profile_version_id=profile.profile_version_id,
+                    objective=payload.objective,
+                    result=best_result,
+                    attempts=attempts,
+                    total_transport_retries=total_transport_retries,
+                    model=last_model,
+                    usage=total_usage,
+                    cost_status=last_cost_status,
+                    stop_reason=err_msg,
+                )
+            )
+            if isinstance(exc, AgnesTerminalError):
+                raise HTTPException(502, detail=err_msg) from exc
+            if "429" in err_msg:
+                raise HTTPException(429, detail=err_msg) from exc
+            if "timeout" in err_msg.lower() or "timed out" in err_msg.lower():
+                raise HTTPException(504, detail=err_msg) from exc
+            raise HTTPException(502, detail=err_msg) from exc
+
+        total_transport_retries += agnes_resp.transient_retries
+        last_model = agnes_resp.model
+        last_cost_status = agnes_resp.cost_status
+        for k, v in agnes_resp.usage.items():
+            total_usage[k] = total_usage.get(k, 0) + v
+
+        proposal = agnes_resp.proposal
+        proposal_id = str(uuid.uuid4())
+        with connect() as db:
+            db.execute(
+                "INSERT INTO proposals(proposal_id, finding_id, proposal_json, iteration) VALUES(?,?,?,?)",
+                (proposal_id, target_finding_id, proposal.model_dump_json(), attempt_num),
+            )
+
+        if proposal.action == "flag_for_manual_redesign":
+            manual_reason = proposal.reason or "Flagged for manual redesign."
+            manual_attempt = AgnesRunAttempt(
+                attempt_number=attempt_num,
+                status="MANUAL_REDESIGN_REQUIRED",
+                proposal=proposal,
+                feedback=manual_reason,
+                transport_retries=agnes_resp.transient_retries,
+                after_assessment=None,
+                verification=None,
+            )
+            attempts.append(manual_attempt)
+            _persist_attempt(run_id=run_id, attempt=manual_attempt, proposal_id=proposal_id)
+            stop_reason = manual_reason
+            break
+
+        apply_result = apply_proposal(layout, proposal)
+        if not apply_result.valid or apply_result.working_copy is None:
+            reason = apply_result.error or "Proposal failed validation."
+            invalid_apply_attempt = AgnesRunAttempt(
+                attempt_number=attempt_num,
+                status="INVALID_PROPOSAL",
+                proposal=proposal,
+                feedback=reason,
+                transport_retries=agnes_resp.transient_retries,
+                after_assessment=None,
+                verification=None,
+            )
+            attempts.append(invalid_apply_attempt)
+            _persist_attempt(
+                run_id=run_id, attempt=invalid_apply_attempt, proposal_id=proposal_id
+            )
+            rejected_proposal = proposal
+            validation_feedback = reason
+            stop_reason = f"INVALID_PROPOSAL: {reason}"
+            continue
+
+        after_assessment = assess_layout(apply_result.working_copy, profile)
+        verification = evaluate_verification(
+            target_finding_key=target_finding.finding_key,
+            before_findings=before_assessment.findings,
+            after_findings=after_assessment.findings,
+            working_copy_version_id=apply_result.working_copy.layout_version_id,
+        )
+        verification_id = str(uuid.uuid4())
+        record_payload: dict[str, Any] = {
+            "profile_version_id": profile.profile_version_id,
+            "verification": verification.model_dump(mode="json"),
+            "working_copy": apply_result.working_copy.model_dump(mode="json"),
+            "before_findings": [f.model_dump(mode="json") for f in before_assessment.findings],
+            "after_findings": [f.model_dump(mode="json") for f in after_assessment.findings],
+            "before_assessment": before_assessment.model_dump(mode="json"),
+            "after_assessment": after_assessment.model_dump(mode="json"),
+        }
+        with connect() as db:
+            db.execute(
+                "INSERT INTO verifications(verification_id, proposal_id, verification_json) VALUES(?,?,?)",
+                (verification_id, proposal_id, json.dumps(record_payload)),
+            )
+
+        verify_resp = VerifyResponse(
+            verification_id=verification_id,
+            proposal_id=proposal_id,
+            finding_id=target_finding_id,
+            iteration=attempt_num,
+            profile_version_id=profile.profile_version_id,
+            proposal=proposal,
+            verification=verification,
+            working_copy=apply_result.working_copy,
+            before_findings=before_assessment.findings,
+            after_findings=after_assessment.findings,
+            before_assessment=before_assessment,
+            after_assessment=after_assessment,
+        )
+        verified_attempt = AgnesRunAttempt(
+            attempt_number=attempt_num,
+            status=verification.status,
+            proposal=proposal,
+            feedback=verification.summary,
+            transport_retries=agnes_resp.transient_retries,
+            after_assessment=after_assessment,
+            verification=verification,
+        )
+        attempts.append(verified_attempt)
+        _persist_attempt(
+            run_id=run_id,
+            attempt=verified_attempt,
+            proposal_id=proposal_id,
+            verification_id=verification_id,
+        )
+        prior_attempts.append(
             PriorAttempt(
-                iteration=verified_count,
+                iteration=attempt_num,
                 proposal=proposal,
                 verification_status=verification.status,
                 summary=verification.summary,
                 new_fail_keys=verification.new_fail_keys,
             )
         )
-    proposal_count = db.execute(
-        "SELECT COUNT(*) FROM proposals WHERE finding_id = ?", (finding_id,)
-    ).fetchone()[0]
-    return attempts, verified_count, proposal_count
-
-
-@router.post("/findings/{finding_id}/propose", status_code=201, response_model=ProposeResponse)
-def propose_for_finding(
-    finding_id: str,
-    agnes_client: Annotated[AgnesClient, Depends(get_agnes_client)],
-):
-    with connect() as db:
-        finding_row = db.execute(
-            "SELECT * FROM rule_findings WHERE finding_id = ?", (finding_id,)
-        ).fetchone()
-        if finding_row is None:
-            raise HTTPException(404, "Finding not found")
-
-        layout_row = db.execute(
-            "SELECT * FROM layout_versions WHERE layout_version_id = ?",
-            (finding_row["layout_version_id"],),
-        ).fetchone()
-        if layout_row is None:
-            raise HTTPException(404, "Source layout version not found")
-
-        project_row = db.execute(
-            "SELECT * FROM projects WHERE project_id = ?",
-            (finding_row["project_id"],),
-        ).fetchone()
-        if project_row is None:
-            raise HTTPException(404, "Project not found")
-
-        prior_attempts, _verified_count, proposal_count = _load_prior_attempts(
-            db, finding_id
+        rank = {
+            "RESOLVED": 3,
+            "PARTIALLY_RESOLVED": 2,
+            "UNRESOLVED": 1,
+            "INDETERMINATE": 0,
+            "REGRESSION": 0,
+        }.get(verification.status, 0)
+        if rank > best_rank:
+            best_rank = rank
+            best_result = verify_resp
+        if verification.status == "RESOLVED":
+            stop_reason = None
+            break
+        validation_feedback = verification.summary
+        rejected_proposal = proposal
+        stop_reason = (
+            f"{verification.status}: {verification.summary}"
+            if verification.summary
+            else verification.status
         )
 
-    if proposal_count >= MAX_VERIFICATION_ITERATIONS:
-        raise HTTPException(
-            422,
-            f"Maximum proposal iterations ({MAX_VERIFICATION_ITERATIONS}) reached for this finding",
+    return _finalize_run(
+        AgnesRunResponse(
+            run_id=run_id,
+            profile_version_id=profile.profile_version_id,
+            objective=payload.objective,
+            result=best_result,
+            attempts=attempts,
+            total_transport_retries=total_transport_retries,
+            model=last_model,
+            usage=total_usage,
+            cost_status=last_cost_status,
+            stop_reason=stop_reason,
         )
-
-    finding = RuleFinding.model_validate_json(finding_row["finding_json"])
-    layout = LayoutDocument.model_validate_json(layout_row["layout_json"])
-    rule_config = RuleConfig.model_validate_json(project_row["rule_config_json"])
-
-    context = build_proposal_context(
-        layout=layout,
-        finding=finding,
-        rule_config=rule_config,
-        prior_attempts=prior_attempts,
-    )
-
-    try:
-        agnes_resp = agnes_client.propose_fix(context)
-        apply_result = apply_proposal(layout, agnes_resp.proposal)
-        if not apply_result.valid:
-            first_usage = agnes_resp.usage
-            rejected_proposal = agnes_resp.proposal
-            validation_feedback = apply_result.error or "the proposed geometry was invalid"
-            agnes_resp = agnes_client.propose_fix(
-                context,
-                rejected_proposal=rejected_proposal,
-                validation_feedback=validation_feedback,
-            )
-            apply_result = apply_proposal(layout, agnes_resp.proposal)
-            combined_usage = dict(first_usage)
-            for key, value in agnes_resp.usage.items():
-                combined_usage[key] = combined_usage.get(key, 0) + value
-            if not apply_result.valid:
-                element_ids = {element.id for element in layout.elements}
-                fallback_target = (
-                    rejected_proposal.element_id
-                    if rejected_proposal.element_id in element_ids
-                    else next(
-                        (element_id for element_id in finding.affected_elements if element_id in element_ids),
-                        None,
-                    )
-                )
-                if fallback_target is None:
-                    raise AgnesResponseError(
-                        "Agnes could not identify a valid plan item for designer review."
-                    )
-                fallback = ProposalAction(
-                    action="flag_for_manual_redesign",
-                    element_id=fallback_target,
-                    reason=(
-                        "Agnes could not produce an in-bounds automatic change after one correction. "
-                        "Please review this item manually."
-                    ),
-                )
-                if not apply_proposal(layout, fallback).valid:
-                    raise AgnesResponseError(
-                        "Agnes could not create a safe change for designer review."
-                    )
-                agnes_resp = agnes_resp.model_copy(
-                    update={"proposal": fallback, "usage": combined_usage}
-                )
-            else:
-                agnes_resp = agnes_resp.model_copy(update={"usage": combined_usage})
-    except AgnesResponseError as exc:
-        raise HTTPException(422, detail=str(exc)) from exc
-    except AgnesTerminalError as exc:
-        raise HTTPException(502, detail=str(exc)) from exc
-    except AgnesTransientError as exc:
-        raise HTTPException(503, detail=str(exc)) from exc
-
-    proposal_id = str(uuid.uuid4())
-    with connect() as db:
-        db.execute(
-            "INSERT INTO proposals(proposal_id, finding_id, proposal_json, iteration) VALUES(?,?,?,?)",
-            (
-                proposal_id,
-                finding_id,
-                agnes_resp.proposal.model_dump_json(),
-                proposal_count + 1,
-            ),
-        )
-
-    return ProposeResponse(
-        proposal_id=proposal_id,
-        finding_id=finding_id,
-        iteration=proposal_count + 1,
-        proposal=agnes_resp.proposal,
-        model=agnes_resp.model,
-        usage=agnes_resp.usage,
-        cost_status=agnes_resp.cost_status,
-    )
-
-
-@router.post("/proposals/{proposal_id}/verify", status_code=201, response_model=VerifyResponse)
-def verify_saved_proposal(
-    proposal_id: str,
-    rules_runner: Annotated[RulesRunner, Depends(get_rules_runner)],
-):
-    with connect() as db:
-        proposal_row = db.execute(
-            "SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,)
-        ).fetchone()
-        if proposal_row is None:
-            raise HTTPException(404, "Proposal not found")
-
-        finding_id = proposal_row["finding_id"]
-        finding_row = db.execute(
-            "SELECT * FROM rule_findings WHERE finding_id = ?", (finding_id,)
-        ).fetchone()
-        if finding_row is None:
-            raise HTTPException(404, "Finding not found")
-
-        layout_row = db.execute(
-            "SELECT * FROM layout_versions WHERE layout_version_id = ?",
-            (finding_row["layout_version_id"],),
-        ).fetchone()
-        if layout_row is None:
-            raise HTTPException(404, "Source layout version not found")
-
-        project_row = db.execute(
-            "SELECT * FROM projects WHERE project_id = ?",
-            (finding_row["project_id"],),
-        ).fetchone()
-        if project_row is None:
-            raise HTTPException(404, "Project not found")
-
-        _, verified_count, _ = _load_prior_attempts(db, finding_id)
-
-    if verified_count >= MAX_VERIFICATION_ITERATIONS:
-        raise HTTPException(
-            422,
-            f"Maximum verification iterations ({MAX_VERIFICATION_ITERATIONS}) reached for this finding",
-        )
-
-    proposal = ProposalAction.model_validate_json(proposal_row["proposal_json"])
-    if proposal.action == "flag_for_manual_redesign":
-        raise HTTPException(
-            422,
-            detail=(
-                "MANUAL_REDESIGN_REQUIRED: this proposal contains no geometric action "
-                "and cannot be evaluated by the deterministic rule engine."
-            ),
-        )
-    finding = RuleFinding.model_validate_json(finding_row["finding_json"])
-    layout = LayoutDocument.model_validate_json(layout_row["layout_json"])
-    rule_config = RuleConfig.model_validate_json(project_row["rule_config_json"])
-
-    apply_result = apply_proposal(layout, proposal)
-    if not apply_result.valid or apply_result.working_copy is None:
-        raise HTTPException(
-            422,
-            detail=f"INVALID_PROPOSAL: {apply_result.error or 'Proposal failed validation.'}",
-        )
-
-    before_findings = rules_runner(layout, rule_config)
-    after_findings = rules_runner(apply_result.working_copy, rule_config)
-    verification = evaluate_verification(
-        target_finding_key=finding.finding_key,
-        before_findings=before_findings,
-        after_findings=after_findings,
-        working_copy_version_id=apply_result.working_copy.layout_version_id,
-    )
-
-    verification_id = str(uuid.uuid4())
-    record_payload: dict[str, Any] = {
-        "verification": verification.model_dump(mode="json"),
-        "working_copy": apply_result.working_copy.model_dump(mode="json"),
-        "before_findings": [f.model_dump(mode="json") for f in before_findings],
-        "after_findings": [f.model_dump(mode="json") for f in after_findings],
-    }
-
-    with connect() as db:
-        db.execute(
-            "INSERT INTO verifications(verification_id, proposal_id, verification_json) VALUES(?,?,?)",
-            (verification_id, proposal_id, json.dumps(record_payload)),
-        )
-
-    return VerifyResponse(
-        verification_id=verification_id,
-        proposal_id=proposal_id,
-        finding_id=finding_id,
-        iteration=proposal_row["iteration"],
-        verification=verification,
-        working_copy=apply_result.working_copy,
-        before_findings=before_findings,
-        after_findings=after_findings,
     )
 
 
@@ -427,14 +647,28 @@ def get_project_report(project_id: str):
             """,
             (project_id,),
         ).fetchall()
+        agnes_run_rows = db.execute(
+            "SELECT response_json, created_at FROM agnes_runs WHERE project_id = ? ORDER BY rowid ASC",
+            (project_id,),
+        ).fetchall()
 
     latest_versions = {
         row["version_label"]: row["layout_version_id"] for row in version_rows
     }
+    project_keys = set(project_row.keys()) if hasattr(project_row, "keys") else set()
+    profile_id = (
+        project_row["profile_version_id"]
+        if "profile_version_id" in project_keys
+        else None
+    )
+    profile = get_demo_profile(profile_id) if profile_id else None
     return {
         "project_id": project_row["project_id"],
         "name": project_row["name"],
-        "rule_config": json.loads(project_row["rule_config_json"]),
+        "profile_version_id": profile_id,
+        "rule_config": (
+            profile.rule_config.model_dump(mode="json") if profile is not None else None
+        ),
         "layout_a_version_id": latest_versions.get("A"),
         "layout_b_version_id": latest_versions.get("B"),
         "findings": [json.loads(r["finding_json"]) for r in finding_rows],
@@ -465,5 +699,12 @@ def get_project_report(project_id: str):
                 "decided_at": r["decided_at"],
             }
             for r in approval_rows
+        ],
+        "agnes_runs": [
+            {
+                **json.loads(r["response_json"]),
+                "created_at": r["created_at"],
+            }
+            for r in agnes_run_rows
         ],
     }

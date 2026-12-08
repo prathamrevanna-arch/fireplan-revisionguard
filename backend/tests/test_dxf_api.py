@@ -10,7 +10,6 @@ from fastapi import HTTPException, UploadFile
 
 from backend.app import db
 from backend.app.engine.rules import run_all_rules
-from backend.app.models.layout import RuleConfig
 from backend.app.routers.projects import (
     DxfImportRequest,
     ProjectCreate,
@@ -72,9 +71,10 @@ def test_dxf_inspect_import_saves_layout_that_real_rules_can_read(tmp_path, monk
     assert len(imported["layout"]["elements"]) == 2
     assert get_project(project_id)["layout_b_version_id"] == imported["layout_version_id"]
     from backend.app.models.layout import LayoutDocument
+    from backend.tests.mocks import default_rule_config
 
     layout = LayoutDocument.model_validate(imported["layout"])
-    findings = run_all_rules(layout, RuleConfig())
+    findings = run_all_rules(layout, default_rule_config())
     assert {finding.rule_id for finding in findings} == {
         "CORRIDOR_CLEARANCE", "EXIT_REACHABILITY"
     }
@@ -147,11 +147,15 @@ def test_controlled_millimeter_sample_imports_into_the_real_rule_engine(tmp_path
     assert len(imported["layout"]["elements"]) == 4
     assert all(element["geometry"]["coordinates"] for element in imported["layout"]["elements"])
 
+    from backend.app.engine.profiles import SAFEREV_DEMO_ILLUSTRATIVE_V1
     from backend.app.routers.analysis import CheckRequest, check_project
 
     checked = check_project(
         project["project_id"],
-        CheckRequest(layout_version_id=imported["layout_version_id"]),
+        CheckRequest(
+            layout_version_id=imported["layout_version_id"],
+            profile_version_id=SAFEREV_DEMO_ILLUSTRATIVE_V1.profile_version_id,
+        ),
     )
     assert checked["layout_version_id"] == imported["layout_version_id"]
     assert checked["findings"]

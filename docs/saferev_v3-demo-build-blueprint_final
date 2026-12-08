@@ -1,0 +1,543 @@
+# SafeRev Demo Build Blueprint
+
+**Version:** 1.0 · **Product baseline:** SafeRev v3.2, scoped for the CODERED/Agnes demo  
+**Status:** build blueprint; decisions below are the demo source of truth  
+**Demo rules:** R01, R02, R03, R04, and R07 only  
+**Deferred:** R05, R06, R08, R09, and R10
+
+This blueprint turns the v3.2 implementation specification and the pre-build checklist into a concrete, limited website plan. Section 20 is the final authority for the named corrections and overrides conflicting wording elsewhere in this document or v3.2. Other canonical v3.2 geometry, version-ID, finding-key, evidence, and verification contracts remain in force. The five-rule scope gate overrides v3.2’s broad all-ten-rules Stage A gate for this demo.
+
+## 1. Product definition (PRD)
+
+### 1.1 What we are building
+
+SafeRev is a browser-based engineering review aid for checking a mapped building-plan model against five explicitly configured, illustrative checks. A reviewer can load a curated plan, inspect deterministic findings, ask Agnes for a bounded layout change, preview it on a working copy, and review the deterministic recheck before accepting or rejecting it. A second workflow compares an earlier and proposed plan, shows potentially affected in-scope checks, and runs the full enabled rule set on the proposed plan.
+
+### 1.2 User and problem
+
+**Primary user:** a fire-safety/building reviewer, facilities or design team member, or rescue-preparedness planner who needs to inspect the effect of a small layout change.
+
+**Bottleneck:** a small move to furniture or a change to room/door/corridor mapping can affect routes or clearances in ways that are hard to see from a drawing alone. Reviewers need a traceable first-pass check and a way to inspect a suggested correction.
+
+**Demo user-value claim:** for the frozen synthetic review tasks, SafeRev makes relevant findings and change effects easier to inspect and proposes a reviewable edit. The team must measure this against a named baseline before claiming it is faster, more accurate, or lower effort.
+
+### 1.3 Value and differentiation
+
+- Agnes interprets the reviewer’s objective, explains findings, asks for missing information, and proposes typed edits.
+- Deterministic geometry/rule code independently checks the original and candidate plans.
+- Findings carry status, thresholds, measurements, units, geometry evidence, and reasons.
+- The human reviewer decides whether a candidate is retained.
+
+SafeRev is an engineering review aid. It does not certify a building, establish code compliance, guarantee safe egress, or direct a real rescue or emergency response. Demo thresholds are illustrative unless a professionally reviewed jurisdiction, code edition, clause, applicability, and interpretation are recorded.
+
+## 2. Feature scope and priorities
+
+### P0 — Required for the demo
+
+| Feature | User input | Output / success | Failure behavior |
+|---|---|---|---|
+| Curated JSON plan loading | Select a named synthetic fixture | Validated immutable `LayoutDocument` appears in review | Invalid file/schema/geometry gives a clear error; malformed geometry repair follows the v3.2 HTTP 422 contract |
+| Explicit demo profile | Choose the single versioned illustrative profile | Exactly R01/R02/R03/R04/R07 are enabled and shown with thresholds | Missing required profile value marks only that check `NOT_EVALUATED`; no fallback threshold |
+| Single-plan analysis | Choose fixture/profile and run | Full applicable enabled-rule run with evidence | Show partial/incomplete review and reasons; never convert unknown to PASS |
+| Findings and plan view | Select a finding | Highlight affected elements/geometry and show measurement, threshold, units, reason | Missing evidence is reported; never fabricate geometry |
+| Agnes objective and proposal | State goal or select finding prompt | Structured typed proposal plus rationale and assumptions | Provider error, invalid output, timeout, or exhausted retry limit is visible; deterministic review remains usable |
+| Working-copy preview and verification | Select a valid proposal | New working-copy version, visual preview, full scoped recheck, before/after comparison | Invalid or regressing proposal is rejected/discarded; original version remains intact |
+| Human decision | Accept or reject a verified candidate, optionally add note | Auditable reviewer decision attached to the existing working-copy version | No automatic approval or new version label; unavailable decision endpoint is reported |
+| Revision comparison | Select A and B fixture versions | Added/removed/modified/uncertain changes, in-scope impact trace, full run on B; reviewer can select which version to view/retain for the current screen | Selection is not persisted; uncertain matching stays visible; no checks are skipped based on the trace |
+| Challenge evidence deliverable | Replay frozen tasks | README Demo Evidence table with baseline and SafeRev measurements, attempts/failures, API use/cost where available | Missing observations are marked unavailable, not estimated as measured facts |
+
+### P1 — Only if P0 is stable
+
+- A small project/session history for returning to prior demo runs.
+- Export of a machine-readable JSON assessment and a readable review report.
+- Optional profile selector limited to the base illustrative profile and named R07 near-miss demo profile.
+- Accessibility and responsive refinements beyond the desktop-first demo baseline.
+
+### P2 — Post-demo, not represented as implemented
+
+- R05, R06, R08, R09, R10.
+- DXF import, broad CAD mapping, spatial matching beyond configured demo fallback, selective result caching.
+- Multi-user authentication/RBAC, production deployment hardening, background workers, production retention controls, signed exports.
+- Live real-building assessment, code-compliance claims, emergency dispatch or autonomous rescue.
+
+### Deferred-rule boundary
+
+The demo profile’s `enabled_rule_ids` is exactly `R01`, `R02`, `R03`, `R04`, `R07`. Rules R05/R06/R08/R09/R10 are **deferred and not implemented or evaluated**. Do not show them as PASS, FAIL, NOT_APPLICABLE, or NOT_EVALUATED results. The UI may show a plainly labelled “Deferred in this demo” note separate from the assessment. The demo run’s counts and summary include only enabled applicable rules. A broader v3.2 schema or registry may retain future types/keys, but does not make those rules demo-complete.
+
+## 3. User flows
+
+### 3.1 First-time reviewer: single-plan review
+
+```text
+Open SafeRev demo
+  → Choose a curated synthetic plan
+  → Confirm plan units/mapping summary and demo profile
+  → Run review
+  → Inspect findings on plan + evidence panel
+  → Ask Agnes for a change / choose a finding prompt
+  → Inspect typed proposal and assumptions
+  → Preview on working copy
+  → SafeRev validates geometry and runs all enabled applicable rules
+  → Review before/after results and any new failure
+  → Accept or reject; original plan stays available
+```
+
+### 3.2 Revision review
+
+```text
+Choose earlier plan A and proposed plan B
+  → Confirm units and mappings
+  → Compare stable IDs/source handles; report uncertain matches
+  → Inspect visual diff and deterministic in-scope impact trace
+  → Run full enabled rule suite on complete plan B
+  → Review findings and evidence
+  → Ask Agnes to explain/propose if useful
+  → Retain A or B / create working copy
+```
+
+Impact trace is explanatory: it identifies checks that could be affected by changed inputs. It does not determine which checks run. All enabled applicable rules run on the complete proposed plan.
+
+### 3.3 Returning reviewer
+
+For the demo, return to the active browser session or reopen a saved synthetic review session from local database. No registration/login is required. If session history is not implemented, reopening the app returns to the fixture chooser; show an empty state rather than a broken dashboard.
+
+### 3.4 Required states
+
+- Loading: explain whether plan parsing, deterministic review, Agnes response, or verification is in progress.
+- Empty: prompt for a curated plan; do not show an empty “safe” dashboard.
+- Error: identify the failed step and offer retry where safe.
+- Partial/incomplete: show which in-scope checks were indeterminate or not evaluated and why.
+- Regression: prominently show new failure key(s) and affected geometry.
+- Resolved: state which target subject was resolved; still show sibling failures and remaining uncertainty.
+- Deferred scope: separate informational label, never mixed into result counts.
+- Refresh/revisit: fetch session state by ID; do not silently lose a proposal or decision in progress.
+
+## 4. UI and design system
+
+### 4.1 Design decisions
+
+- **Form factor:** responsive web app, desktop-first for plan inspection; tablet usable; narrow mobile supports status/evidence review but not precision geometry editing.
+- **Theme:** light, high-contrast neutral canvas with deep navy text, teal action color, orange/red failure indicators, and amber uncertainty indicators. Status also uses text and iconography; never rely on color alone.
+- **Typography:** system sans-serif; clear heading/body/measurement hierarchy; tabular numerals for measurements.
+- **Layout:** compact top bar for project/profile; left navigation for Plan Review and Compare Versions; central plan canvas; right findings/Agnes drawer. Challenge Demo Evidence is documented in the README, not shown as an app screen.
+- **Accessibility:** keyboard-accessible controls, visible focus, labels, sufficient contrast, text alternatives for status icons, and no status communicated by color alone.
+
+### 4.2 Screens and key components
+
+1. **Review workspace / fixture chooser:** synthetic scenario cards with plan label, purpose, supported checks, and limitations.
+2. **Single-plan review:** plan canvas; findings list grouped by status/rule; selected finding evidence card; profile/threshold summary; run/re-run action.
+3. **Agnes proposal panel:** reviewer objective input; suggested prompts; loading/error state; rationale, assumptions, action list, proposal-attempt counter (max 3; transport retries shown separately), and model/prompt version in run details.
+4. **Working-copy preview:** before/after geometry overlay; editable only through supported typed actions in the demo; candidate verification summary; accept/reject controls. Approval marks the existing WORKING_COPY via its decision record; it does not mint another version label.
+5. **Version comparison:** A/B selectors, diff list/overlay, match confidence/reasons, impact trace labeled “potentially affected,” explicit “full enabled review run on B” result. Retaining A or B is a current-screen selection only and is not saved.
+6. **README Demo Evidence table:** frozen scenario list, baseline method, measured results, failures/retries, approximate API usage/cost, and limitations. This is documentation, not an application screen.
+
+### 4.3 Interaction rules
+
+- Clicking a finding highlights its evidence geometry and affected elements; selecting an evidence item scrolls/zooms to it.
+- Show units next to all measurements and thresholds.
+- Show profile name/version and illustrative status near the result summary.
+- Hide raw UUIDs and finding keys by default; reveal them in a technical details view for reproducibility.
+- Never label an assessment “safe,” “compliant,” or “certified.” Use the v3.2 assessment outcomes and explain their limited meaning.
+- Preserve A/B originals. Editing occurs only on a working copy.
+
+## 5. Technology and runtime decisions
+
+The source spec does not lock a full web stack. For a focused prototype, use this stack unless the existing team repository already has a working equivalent; do not introduce a parallel stack just to match this table.
+
+| Layer | Demo decision | Reason / limit |
+|---|---|---|
+| Frontend | React + TypeScript + Vite | Fast browser app; canonical types imported from root `shared/schema.ts` |
+| Styling | CSS modules or existing project styling system; one shared token file | Avoid adding a component framework unless already present/needed |
+| Backend | Python 3.11+ FastAPI + Pydantic | Fits the canonical Python models and geometry engine |
+| Geometry | Shapely `>=2.1.0,<3.0.0`; NetworkX for corridor/connectivity graph | Locked v3.2 contract |
+| Database | SQLite for the local/demo build, behind repository/service interfaces | Small synthetic dataset and one demo user; migration path documented; do not call this production multi-user storage |
+| API | JSON REST under `/api/v1` | Simple frontend/backend contract; no GraphQL needed |
+| State | Server is source of truth; frontend query/cache layer can use built-in fetch hooks | Avoid client-side rule calculations |
+| File storage | No persistent arbitrary upload storage in P0; parse supported JSON within backend request limits; store normalized synthetic plan records | DXF and confidential building-plan uploads are out of scope |
+| Agnes | Server-side adapter to approved Agnes endpoint/model `agnes-3.0-flash` from v3.2, subject to verifying account access, model ID, current limits, and API credentials before the feature is built | Never expose credentials in browser or repository |
+| Deployment | Local Docker Compose or documented local run scripts for demo; deploy only after provider connectivity and environment configuration are proven | Avoid spending the sprint on production infrastructure |
+| Version control | Git + public/reviewable GitHub repository for challenge deliverable | Keep `.env` out of Git; commit milestones |
+
+**Dependency gate:** before implementing Agnes-dependent UI, make a minimal server-side connectivity check using the team’s approved credentials and record model ID, timeout, rate-limit behavior, and error response. If unavailable, deterministic review remains buildable; do not simulate a live Agnes call in the final demo and present it as real.
+
+## 6. System architecture
+
+```text
+Browser (React/TypeScript)
+  ├─ screens, plan visualization, evidence, user decisions
+  └─ REST calls only; no rule/verification logic
+          │ HTTPS / JSON
+          ▼
+FastAPI application
+  ├─ request validation + API routes
+  ├─ layout/version service ─────── SQLite repositories
+  ├─ geometry validation (Shapely)
+  ├─ deterministic rules R01/R02/R03/R04/R07
+  ├─ revision diff + deterministic impact trace
+  ├─ Agnes run orchestrator (proposal → preview → verification → retry)
+  ├─ proposal validation + working-copy service
+  ├─ verification service (full enabled rule run)
+  ├─ audit/reviewer decision service
+  └─ Agnes adapter (server-side key, strict structured output)
+```
+
+### 6.1 Source-of-truth rules
+
+- `shared/schema.ts` is the TypeScript contract authority; Python/Pydantic mirrors it.
+- Backend owns geometry, profile applicability, findings, verification outcomes, and revision impact trace.
+- Agnes output is untrusted input and cannot set a rule status.
+- Browser renders statuses and requests edits/decisions; it does not reimplement a rule.
+- Persist original immutable plan versions; working copies are separate child versions.
+- Every assessment records layout version, profile version, enabled rules, run time, evidence, warnings, and engine version.
+
+### 6.2 Failure isolation
+
+- Agnes provider outage must not prevent deterministic analysis or viewing prior results.
+- Database outage returns a clear service error; do not report a saved decision unless it persisted.
+- Invalid layout schema returns a structured 4xx response. Invalid repair outputs covered by v3.2 return HTTP 422.
+- Timeouts and rate limits are bounded; transport retries are separate from proposal attempts and do not repeat a human approval mutation.
+
+## 7. Data model and database plan
+
+### 7.1 Demo entities
+
+| Entity | Key fields / links | Demo purpose |
+|---|---|---|
+| `projects` | `project_id`, name, created_at | Group demo review sessions |
+| `layout_versions` | `layout_version_id`, project_id, version_label, parent version, canonical document JSON, content hash, created_at | Immutable A/B/working-copy plans |
+| `rule_profiles` | profile_version_id, name, version, config JSON, enabled_rule_ids | Frozen illustrative thresholds and geometry config |
+| `analysis_runs` | run_id, layout_version_id, profile_version_id, status, created_at, engine_version | One complete run of enabled rules |
+| `rule_evaluations` | evaluation_id, run_id, rule_id, aggregate status, reason, `subject_results` JSON | Rule-level results including every subject result, including PASS and NOT_EVALUATED where applicable |
+| `rule_findings` | finding_id, evaluation_id, finding_key, subject_id, status, unit, measurement, threshold, evidence JSON | Stable results and displayable evidence |
+| `proposals` | proposal_id, project_id, base layout version, target key, objective, rationale, assumptions, model/prompt version, attempt number, status, feedback sent, nullable after-assessment | Every Agnes attempt, including invalid attempts; invalid attempts have no after-assessment |
+| `proposal_actions` | action_id, proposal_id, action type, typed arguments JSON | Move/rotate/remove/manual-redesign action records |
+| `verifications` | verification_id, proposal_id, candidate version, status, before/after run IDs, key sets JSON | Full candidate recheck and result |
+| `review_decisions` | approval_id, verification_id, decision, reviewer note, decided_at | Human acceptance/rejection on the existing working copy; no new version label |
+| `comparisons` | comparison_id, layout A/B IDs, diff JSON, impact trace JSON | Version comparison and trace |
+| `audit_events` | event_id, project_id, event type, entity ID, timestamp, safe metadata | Reproducibility without plan-content or secret logging |
+
+This is a **minimal demo persistence subset**, not a claim that the complete 20-table v3.2 production inventory is implemented. Use migrations even for SQLite. Add indexes on project/version IDs, run IDs, finding keys, and timestamps. Foreign keys are enforced. Delete behavior is explicit: deleting a demo project removes its linked demo records through a reviewed cascade; never cascade-delete a shared profile. The challenge demo uses synthetic data only.
+
+### 7.2 Integrity and retention
+
+Store a canonical content hash for layouts and profile snapshots. A hash supports integrity checks; it is not a signature or qualified approval. Keep only data required for the demo. Provide a reset/cleanup command that removes local synthetic sessions. Do not log geometry payloads, personal data, credentials, or full prompts containing unnecessary plan details.
+
+## 8. API contract (demo surface)
+
+All endpoints are JSON REST, use snake_case fields as the canonical API representation, validate inputs server-side, and return a common error shape:
+
+```json
+{"error":{"code":"VALIDATION_ERROR","message":"Readable summary","details":[{"path":"elements[2].geometry","reason":"..."}]},"request_id":"..."}
+```
+
+No authentication is required in the single-user synthetic demo. Every project/session endpoint still scopes access to its project/session ID; no arbitrary cross-project lookup. If exposed on a shared host, add access control before accepting any non-synthetic plan.
+
+| Method / route | Input | Success response | Main errors |
+|---|---|---|---|
+| `GET /api/v1/health` | none | app + database + Agnes configuration status (never secret values) | 503 dependency unavailable |
+| `GET /api/v1/demo/scenarios` | none | fixture ID, title, description, supported flow, immutable `profile_version_id` | 500 fixture load failure |
+| `GET /api/v1/profiles` | none | available immutable demo `ProfileVersion` records | 500 profile load failure |
+| `POST /api/v1/projects` | `{name}` | `Project` | 422 invalid name |
+| `GET /api/v1/projects/{project_id}` | path ID | project review state, A/B version IDs, and linked runs/proposals/decisions | 404 |
+| `POST /api/v1/projects/{project_id}/layouts` | `{version_label, layout_document}` | normalized `LayoutDocument` with `layout_version_id` | 404, 413, 422 |
+| `GET /api/v1/layouts/{layout_version_id}` | path ID | `LayoutDocument` | 404 |
+| `POST /api/v1/layouts/{layout_version_id}/analysis-runs` | `{profile_version_id}` | `AssessmentResult` + `run_id` + enabled/deferred scope metadata | 404, 422, 500 |
+| `POST /api/v1/revision-comparisons` | `{layout_a_version_id, layout_b_version_id, profile_version_id}` | `RevisionDiff`, deterministic impact trace, full B `AssessmentResult` | 404, 422 |
+| `POST /api/v1/agnes/runs` | `{layout_version_id, target_finding_key, objective, profile_version_id}` | server-owned propose/preview/verify/retry cycle; `{run_id, result: ProposalVerificationResponse|null, stop_reason: string|null}` for the best candidate or reason it stopped | 404, 422 invalid request, 429/provider rate limit, 502 provider failure, 504 timeout |
+| `POST /api/v1/verifications/{ver_id}/approve` | `{decision, reviewer_note}` | `ApprovalRecord` | 404, 409 already decided/invalid state |
+| `GET /api/v1/projects/{project_id}/export.json` | path ID | machine-readable project review bundle | 404, 500 |
+
+`POST /api/v1/verifications/{ver_id}/approve` preserves the v3.2 approval route contract; `{ver_id}` is `VerificationResult.verification_id`. For the demo, JSON export is P1 if time is short; do not name it signed or certified. Proposal generation, preview, deterministic verification, and retries are internal steps owned by `POST /api/v1/agnes/runs`; the browser does not orchestrate them through separate POSTs.
+
+### 8.1 API invariants
+
+- All plan versions use `layout_version_id`; no `base_version_id` or competing version-ID vocabulary.
+- Assessment runs include every enabled applicable demo rule; no impact trace can skip a rule.
+- The Agnes run endpoint returns the best candidate’s complete before/after assessments and attempt history, not only key arrays; if no candidate exists it returns a concrete `stop_reason`.
+- `REGRESSION` takes precedence when a newly failing key appears unless relevant indeterminacy takes the documented v3.2 precedence.
+- A vanished target key alone is not resolution; target subject must be evaluated PASS.
+- The three existing finding-key forms remain unchanged: `EXIT_REACHABILITY:{room_id}`, `CORRIDOR_CLEARANCE:{corridor_id}`, and `EXIT_OBSTRUCTION:{route_or_exit_id}:{obstacle_id}`.
+- R01/R02 use the corresponding v3.2 stable key contracts.
+
+## 9. Authentication, security, and permissions
+
+- Demo mode is single-user, no accounts and no login flow. This is an explicit scope reduction, not production authentication.
+- Use only synthetic/curated plans for the public demo. Do not upload or commit confidential building plans or personal data.
+- Agnes API key and database configuration live in backend environment variables; `.env` is ignored by Git; `.env.example` contains names and safe placeholders only.
+- Never send keys to the browser, logs, error reports, README, or screenshots.
+- Validate file size, JSON nesting, element count, coordinate magnitude, numeric ranges, IDs, action permissions, and profile IDs.
+- Treat uploaded labels, metadata, filenames, and Agnes responses as untrusted. Escape text in UI and report exports.
+- CORS allows only configured frontend origin(s); use HTTPS for any hosted demo.
+- Use bounded request timeouts, response-size limits, rate-limit handling, and retry caps. Never retry a human approval mutation blindly.
+- Hide detailed server tracebacks from users; include a request ID for debugging.
+- If the team later accepts non-synthetic uploads or multiple users, authentication, authorization, retention/deletion, abuse limits, and access review become P0 for that deployment.
+
+## 10. Agnes integration contract
+
+Agnes is a core product actor. It is responsible for objective interpretation, explanation, targeted questions, and typed candidate interventions. Deterministic code is responsible for plan validity, measurements, statuses, and verification. The reviewer owns the final decision.
+
+### 10.1 Allowed actions
+
+- `move_element` for a movable fixture element, with `dx`, `dy`, and reason.
+- `rotate_element` for a movable fixture element, with `angle_deg` and reason.
+- `remove_element` only for explicitly movable elements and only after a move/rotation was tried or ruled out with a recorded geometric reason; reviewer approval required.
+- `flag_for_manual_redesign` where a typed edit cannot be justified.
+
+No arbitrary code or geometry patch. No `widen_opening`. Agnes cannot alter thresholds, status, profile, IDs, or source layout. Limit to three total attempts per objective, including invalid output. Stop and ask a reviewer when relevant input is missing or indeterminate.
+
+### 10.2 Request/response behavior
+
+Send only the reviewer objective, selected target finding/evidence, mapped relevant geometry and properties, allowed action schema, profile summary, and prior attempt result. Do not send secrets or unrelated project data.
+
+Require schema-constrained structured output. Validate target IDs, action allowlist, movement bounds, geometry, movability, and prompt-injection-resistant handling before applying. Invalid output is not applied. The retry message contains validation or verification evidence, not new authority to invent facts.
+
+### 10.3 Retry and outage policy
+
+- Transport retry: at most two bounded exponential-backoff retries per provider call for transient 429/5xx/timeouts, within current model limits. Transport retries do not count toward the three total Agnes proposal attempts.
+- Invalid model action/placement (including an out-of-bounds or colliding move): record `INVALID_PROPOSAL`, send the validation feedback, and request a different proposal if attempts remain; do not create an after-assessment.
+- `UNRESOLVED`/`PARTIALLY_RESOLVED`/`REGRESSION`: send evidence-based verification feedback and request a different proposal if attempts remain.
+- Invalid source-plan geometry, relevant missing data, or indeterminate topology: stop automatic retries and ask the reviewer for input.
+- Provider unavailable: show a clear state and allow the reviewer to continue deterministic review; do not substitute a fabricated response.
+- Record every proposal attempt, including invalid/model-error attempts, with its status and the exact structured feedback sent to Agnes. Invalid attempts have no after-assessment. Also record model ID, prompt-template version, request ID when allowed, proposal-attempt number, validated action, response state, reviewer choice, and approximate token/cost data when available. Do not store secrets.
+
+## 11. Demo rules and technical contracts
+
+Only these five rules are in demo scope:
+
+| Rule | Demo check | Required inputs | Key / behavior |
+|---|---|---|---|
+| R01 | Units and plan bounds | Declared or confirmed source units; scale transform and bounds | Unknown units => `INDETERMINATE`; invalid scale/out-of-profile bounds => `FAIL` + `INVALID_INPUT_BLOCKED` as specified in v3.2 |
+| R02 | Supported geometry validation | Supported geometry type, valid coordinates/bounds | Empty/multipart/geometry-collection repair => HTTP 422; no silent piece dropping |
+| R03 | Connectivity and room reachability | Mapped room/corridor/door/exit relationships; human-confirmed ambiguous mapping | `EXIT_REACHABILITY:{room_id}`; uncertain topology never becomes PASS |
+| R04 | Corridor clear width | Corridor boundary/spine or supported segments; mapped obstacle geometry; profile threshold | `CORRIDOR_CLEARANCE:{corridor_id}`; one failing corridor-level finding for worst pinch; per-corridor subject results |
+| R07 | Obstruction from route/exit | Furniture/equipment obstacle geometry, deterministic nearest route/exit association, configured buffer | `EXIT_OBSTRUCTION:{route_or_exit_id}:{obstacle_id}`; touching/overlap is 0 m; base threshold 0.0 m |
+
+### 11.1 Shared geometry/version rules
+
+- XY, right-handed coordinates normalized to meters; source units and transform retained.
+- Canonical precision `1e-3 m`; revision geometry comparison epsilon `0.01 m`; epsilon is not used as the R07 obstruction threshold.
+- L-shaped corridors use `properties.spine` or non-overlapping abutting segments; deterministic split nodes `{corridor_id}__part_{i}`; door-to-corridor tolerance `0.2 m`; NetworkX graph.
+- `validate_geometry`, `run_all_rules`, `run_single_rule`, and `compare_revisions` use the v3.2 signatures and canonical `LayoutDocument`/`RuleEvaluation` models.
+- Rule functions receive the full `ProfileVersion`, including geometry config; no hidden threshold fallback.
+- Every measurement includes a unit. Evidence geometry is displayable and traces the affected plan feature.
+- Do not claim a numerical error bound unless established and tested.
+
+### 11.2 Assessment and verification
+
+Use v3.2 status and precedence semantics. Rule statuses include PASS, FAIL, INDETERMINATE, NOT_EVALUATED, and explicitly justified NOT_APPLICABLE where appropriate. `NOT_EVALUATED` belongs to `RuleEvaluation`, not `RuleFinding`. Findings do not certify the building.
+
+For proposal verification, compare full before/after results from all enabled applicable demo rules. A new failure in another in-scope rule is regression. A target resolves only when its target subject is present, evaluated PASS, and has no relevant indeterminacy. Keep unrelated unchanged unknowns visible without automatically making every proposal indeterminate. Show same-key worsening evidence even where the locked new-key set rule does not classify a new regression. For R07, proposal verification preserves the target's original route/obstacle pair as a subject result even if the obstacle's nearest-route association changes; evaluate any new association as usual.
+
+## 12. Revision comparison and impact trace
+
+Match in this order: stable SafeRev ID; trustworthy source handle plus source-file identity; configured spatial fallback for compatible types only. Version matching thresholds and report method, confidence, candidates, and reason. Low-confidence/multiple candidates are UNCERTAIN; never silently force a match.
+
+For demo scope, the deterministic dependency graph covers only inputs to R01/R02/R03/R04/R07 and their declared dependencies. Example: moving furniture can affect R04 and R07; changing room/door/corridor connections can affect R03 and potentially R04/R07 only where declared inputs actually change. Do not list R05/R06/R08/R09/R10 as evaluated dependencies. Show “potentially affected checks” and separately disclose that the full enabled rule suite ran on proposed B.
+
+No selective result cache in the demo. Every proposed plan and Agnes candidate gets a full run. Choose old or proposed version explicitly; the latest is not automatically preferred.
+
+## 13. Demo fixtures and acceptance tests
+
+Freeze versioned synthetic fixtures with expected findings before build. This is a planned test suite, not a claim that tests have already been run.
+
+1. **Baseline single plan:** clear and blocked route, reachable and unreachable room, one corridor pinch. Verify R01/R02/R03/R04/R07 results and evidence.
+2. **R01 unit cases:** confirmed units produce metric values; unresolved units produce indeterminacy and block dependent measurements; invalid scale/bounds produces the specified blocked result.
+3. **R02 repair cases:** valid geometry accepted; invalid repair outcomes that are empty, multipart, or collection return 422 with element ID/reason; polygon repair changing area by more than 1% returns 422.
+4. **R03 uncertain topology:** ambiguous/missing door or exit connection is not silently inferred and does not become PASS.
+5. **R04 between-sample pinch:** pinch between regular stations is found via vertex-projected transects; two corridors both fail, moving an obstacle clears A while B remains a failure; A subject resolves while aggregate R04 remains FAIL.
+6. **R07 near miss:** base 0.0 m profile demonstrates touch/overlap at zero; separately named near-miss profile uses 0.30 m illustrative buffer and labels it as such.
+7. **R07 target-pair preservation:** move an obstacle so its nearest route changes; verification still reports the original target route/obstacle subject as PASS and checks the new association for any new failure. Remove an obstacle while its original route remains; verification reports the original pair as PASS. Also test equal-distance route ties use the lowest stable ID.
+7. **Revision trace:** one changed region yields correct in-scope impact trace, but full enabled rule run still appears for B.
+8. **Successful Agnes proposal:** typed move/rotate resolves target, creates no new failure, and is still awaiting reviewer decision.
+9. **Seeded harmful SCN-10:** movable `FURN-012` move resolves `CORRIDOR_CLEARANCE:CORR-A` but creates `EXIT_OBSTRUCTION:ROUTE-B:FURN-012`; candidate reports REGRESSION and is not auto-approved.
+10. **Invalid Agnes action:** wrong target, unsupported action, non-movable removal, out-of-bounds move, move outside the building or into a wall, move/rotation overlap, or malformed output is rejected and counted as an attempt; invalid attempt has no after-assessment.
+11. **Missing info/provider failure:** uncertain mapping asks for review; 429/temporary 5xx/timeout produces bounded retry and clear terminal state; deterministic analysis stays usable.
+12. **Review decision:** accept/reject is persisted once, tied to the verification ID; approval marks the existing working copy, originals remain immutable, and no new version label is minted.
+13. **Reproducibility:** every scenario declares `profile_version_id`; same fixture, profile version, engine version yields stable keys and expected outcomes. Report all denominators, indeterminates, not-evaluated counts, failures, and retries.
+14. **Responsive/accessibility:** keyboard navigation, contrast/status labels, plan/evidence focus behavior at desktop and tablet sizes.
+
+### 13.1 CODERED baseline measurement
+
+Use the locked Manual Five-Rule Review v1 in §18.2. Freeze the checklist and fixtures before collecting measurements; do not imply a comparison was run until data is collected.
+
+For each identical task record:
+
+- Correctly detected in-scope findings / applicable expected findings (with misses and false positives).
+- Correctly handled uncertain/missing input cases.
+- Target resolution and new-failure rates for proposals.
+- Reviewer completion time and number of review actions (baseline and SafeRev).
+- Agnes attempts, invalid responses, retries, API usage, approximate cost if available, and failures.
+- Reviewer choice/feedback, if collected; otherwise label assumptions and lack of expert validation.
+
+State fixture limitations and that synthetic geometry is not validated against a real building or adopted code. This evidence supports a small reproducible challenge demo; it does not establish safety or code compliance.
+
+## 14. Project structure and development workflow
+
+Adapt this structure to an existing repository rather than forcing a rewrite:
+
+```text
+SafeRev/
+├── frontend/
+│   └── src/{app,components,pages,features,services,styles}/
+├── backend/
+│   └── app/{api,models,schemas,services,rules,geometry,integrations,db}/
+├── shared/schema.ts
+├── fixtures/{plans,profiles,expected}/
+├── migrations/
+├── docs/
+├── .env.example
+├── .gitignore
+└── README.md
+```
+
+### 14.1 Coding-agent rules
+
+1. Read this blueprint, `AGENTS.md`, and relevant existing code before editing.
+2. Treat `sources/` as read-only reference material; do not edit, rename, move, or delete it.
+3. Keep `shared/schema.ts` as the type source; update TS/Python/serialization/contracts together.
+4. Implement one milestone at a time; avoid unrelated rewrites and duplicate helpers/types.
+5. Do not change finding keys, statuses, version IDs, or profile thresholds silently.
+6. Do not add deferred rules to the demo profile or claim them implemented/evaluated.
+7. Do not install a dependency without recording why and its version/license.
+8. Never hardcode dummy data into app behavior; curated fixtures live in versioned fixture files.
+9. Keep secrets out of frontend, Git, logs, and generated screenshots.
+10. Update API/architecture docs when a contract changes; explain breaking changes before applying them.
+11. Run only the validation requested by the project lead or build task; report what was and was not verified.
+
+### 14.2 Ownership and handoff
+
+Preserve the team’s sequential ownership rule from v3.2, but apply the five-rule scope:
+
+- **Stage A:** contracts and geometry; R01/R02/R03/R04/R07 engine; profile/fixtures; single-plan UI/API; migrations; handoff note with commit, contracts, known gaps, and fixture outputs.
+- **Gate:** A completes and hands off before B starts; clean setup and agreed checks pass; every enabled demo rule works. No R5/R6/R8/R9/R10 requirement at this gate.
+- **Stage B:** server-owned Agnes run endpoint and objective/proposal flow; typed validation; working copy; full verification; review decision; revision diff and deterministic impact trace; README Demo Evidence table.
+- **Final team validation:** replay frozen fixtures, verify failure/uncertainty/provider paths, inspect fresh setup, capture baseline measurements, and review claims.
+
+## 15. Environment, setup, and deployment
+
+Required environment keys (names only in `.env.example`):
+
+```text
+SAFEREV_DATABASE_URL=sqlite:///./data/saferev-demo.db
+AGNES_API_KEY=
+AGNES_BASE_URL=
+AGNES_MODEL_ID=agnes-3.0-flash
+FRONTEND_ORIGIN=http://localhost:5173
+MAX_PLAN_BYTES=...
+REQUEST_TIMEOUT_SECONDS=...
+```
+
+The exact endpoint/model fields must match the current approved Agnes API. Never assume an endpoint or account works; confirm access before feature integration. Local setup instructions must cover supported Python/Node versions, dependency install, environment copy, database migration/seed, frontend/backend launch, fixture replay, and troubleshooting. Use a fresh-install check before demo.
+
+For a hosted public demo, configure HTTPS, backend-only secrets, origin-limited CORS, database persistence, backup/reset strategy, request limits, and privacy notice. If those controls are absent, keep the demo local or restrict it to synthetic data and say so.
+
+## 16. Development milestones
+
+| Milestone | Work | Exit condition |
+|---|---|---|
+| M0 Scope/contract | Resolve v3.2 contradictions; approve profile, API, fixtures, baseline method | This blueprint and canonical contracts agree; deferred scope is explicit |
+| M1 Skeleton | Frontend shell, backend health, SQLite migration, fixture loading | Fresh local setup reaches fixture chooser and health is visible |
+| M2 Deterministic core | R01/R02/R03/R04/R07 and assessment/evidence | Frozen single-plan fixtures produce expected scoped outputs |
+| M3 Review UI | Plan visualization, statuses, evidence, empty/loading/error states | Reviewer can run and inspect a complete single-plan flow |
+| M4 Agnes loop | Live Agnes adapter, typed actions, preview, verification, decision | Successful and seeded harmful proposal paths work; no auto-approval |
+| M5 Revision | A/B diff, uncertain match display, in-scope impact trace, full B run | Revision fixture is reproducible and no rule is skipped |
+| M6 Evidence/delivery | Baseline replay, README, run instructions, limitations, demo rehearsal | Public/reviewable repo and challenge deliverables are ready |
+
+At every milestone, update `PROJECT_CONTEXT.md` with current status, stack, folder map, contracts, completed work, known gaps, and next tasks. Keep this blueprint as the high-level source of truth; implementation-specific discoveries update it through a reviewed decision entry.
+
+## 17. README and challenge deliverables
+
+README must include:
+
+- Product/user/problem summary and supported five-rule demo scope.
+- Clear note that R5/R6/R8/R9/R10 are deferred and not evaluated.
+- Where Agnes is used, exact model ID/version, prompt version, and which feature calls it.
+- How deterministic checks validate the proposed plan; what Agnes cannot decide.
+- Setup/run steps, environment variables, fixture replay, and provider error troubleshooting.
+- Reproducible scenarios and expected outputs; named baseline and measured comparison.
+- Metrics, denominators, misses, failures, invalid responses, retries, approximate time/API use/cost where available.
+- Synthetic data provenance, assumptions, limitations, and known failure cases.
+- No code-compliance, certification, guaranteed-rescue, or production-readiness claims.
+
+## 18. Decisions that must be recorded before coding
+
+The blueprint makes provisional implementation choices to prevent architecture churn. The team should record any change here before feature implementation:
+
+| Decision | Default locked here | Change only when |
+|---|---|---|
+| Demo enabled rules | R01/R02/R03/R04/R07 | Team explicitly changes demo scope and updates every fixture/UI/acceptance statement |
+| Deferred rule handling | Excluded, labelled deferred, not assessed | A later release implements/tests them and updates profile/claims |
+| User accounts | None; single-user synthetic demo | Hosted use or non-synthetic plans require access controls |
+| Plan input | Curated supported JSON; optional user plan only if schema-safe | DXF import has proven mappings, provenance, and loss handling |
+| Database | SQLite local demo behind repository boundary | Multi-user/hosted requirements justify server DB |
+| Agnes authority | Explain/ask/propose; never assign findings/status | Never relax this boundary |
+| Rule execution | Full enabled applicable suite for every plan/candidate | Selective caching only after profiling and parity work |
+| Approval | Human accept/reject only | Never auto-approve |
+| Data | Synthetic/curated fixtures | Real plan data only with explicit permission and controls |
+| Success claim | Measured on frozen test set against named baseline | No claim before reproducible results exist |
+
+### 18.1 Frozen demo profile values
+
+Use the following as the initial `SafeRev Demo Illustrative v1` profile, with values visible in the UI and fixture README. These are synthetic-demo parameters, not code requirements. Keep them in the versioned profile/config snapshot rather than rule-function constants.
+
+| Parameter | Demo value |
+|---|---:|
+| Enabled rules | R01, R02, R03, R04, R07 |
+| `RuleConfig.min_plan_extent_m` / `max_plan_extent_m` | 1 m / 100 m; compute `plan_extent_m = max(bounds_width_m, bounds_height_m)` in normalized meters; out-of-range extent fails R01 and blocks measurement-dependent evaluation |
+| R04 minimum corridor clearance | 1.20 m |
+| `RuleConfig.critical_width_ratio` | 0.75 of configured minimum width |
+| R07 base obstruction buffer | 0.00 m |
+| R07 near-miss fixture buffer | 0.30 m, separate named profile, illustrative only |
+| Canonical geometry precision | 0.001 m |
+| Revision geometry comparison epsilon | 0.01 m; never reused by R07 |
+| Door-to-corridor graph snap tolerance | 0.20 m |
+| Corridor regular sample step | 0.25 m |
+| Junction exclusion radius | 0.40 m |
+| Width and distance measurement tolerances | 0.01 m each |
+| Minimum polygon area for demo validation | 0.01 m² |
+| Maximum single-polygon repair area change | 1% |
+
+The R03 graph uses explicit fixture mappings and has no numeric safety threshold. The thresholds/tolerances above must be stored with profile and geometry-config versions and included in evidence. `min_plan_extent_m` and `max_plan_extent_m` are fields on canonical `RuleConfig`; mirror them in `shared/schema.ts`, Python models, API serialization, and contract fixtures before implementation. `critical_width_ratio` is also read from `RuleConfig`. Geometry repair must still reject empty, multipart, and collection results regardless of area tolerance.
+
+### 18.2 Locked baseline method
+
+Use **Manual Five-Rule Review v1** as the repeatable baseline: a reviewer receives the same frozen plan and a one-page checklist for unit/scale, geometry validity, room-to-exit connectivity, minimum corridor width, and exit-route obstruction. The reviewer records expected issue IDs, uncertainty/missing inputs, and elapsed time without Agnes. Then run the identical fixture through SafeRev. Use the fixture's pre-authored expected result as the correctness reference; the manual reviewer is a workflow/time baseline, not the source of truth for whether the geometry is correct.
+
+Replay each frozen task three times in alternating order (manual/SafeRev, then SafeRev/manual) with the same trained reviewer when feasible. Repeating the same plan creates recall/practice effects: state this next to every timing comparison and treat timing as exploratory. Prefer equivalent fixture variants and counterbalanced order if available. If only one reviewer or fewer replays are available, disclose that limitation. Record task-level time, correct detections, misses, false positives, uncertainty handling, Agnes attempts/failures, and approximate API use/cost. Publish all runs and denominators. Do not claim expert validation or broad speed/accuracy gains from this small demo sample.
+
+## 19. Additional locked proposal, geometry, and fixture contracts
+
+Items 1–7 restate the existing proposal safety rules that implementers must preserve. Items 8–16 add the concrete geometry, retry, decision, and fixture details needed for a reliable demo.
+
+1. Agnes may return only the typed actions in §10.1. No arbitrary geometry patches or status/threshold edits.
+2. Every candidate is applied to a child working copy; A and B remain immutable.
+3. Geometry validation and the complete enabled applicable rule suite run on every valid candidate before it can be accepted.
+4. Deterministic code alone assigns rule and verification statuses; Agnes may explain outcomes but cannot change them.
+5. There are at most three proposal attempts per objective, including invalid model outputs; stop early on resolved target or when reviewer input is required.
+6. Preserve the last best non-regressing candidate. Discard invalid/regressing child copies; stop and request reviewer input when relevant information is missing or indeterminate.
+7. A human reviewer must accept or reject; no candidate is automatically approved.
+8. **Move/rotate validity:** the candidate geometry for a movable furniture or equipment item must lie fully within exactly one mapped room or corridor. It must not overlap any wall, door, other furniture, equipment, or exit. Exclude the edited item itself from collision checks. Any containment/collision violation makes the proposal attempt `INVALID_PROPOSAL`, is not applied to an accepted working copy, and has no after-assessment. Include tests for a move outside the building and a move into a wall.
+9. **Rotation convention:** rotate around the edited geometry's centroid. Positive `angle_deg` is counterclockwise in the canonical right-handed XY coordinate system. Record the angle and transform in the attempt evidence.
+10. **R07 obstacle association:** furniture and equipment are the only R07 obstacle types in this demo. Associate each with the geometrically nearest `exit_route`; if the plan has no `exit_route` elements, use the nearest `exit`. Measure shortest geometry distance to the associated feature. Resolve equal distances by the lexicographically lowest stable element ID. Record selected association and distance as evidence.
+11. **Attempt audit:** persist every attempt, including invalid and provider-failed attempts, with attempt number, status, validation/verification reason, and the exact feedback sent to Agnes. Invalid attempts have no after-assessment. Do not overwrite earlier attempt records.
+12. **Transport retry limit:** allow at most two transport retries per Agnes provider call for transient failures. These retries do not count toward the three proposal attempts. Show provider-call retries separately from proposal attempts in attempt history and benchmark reporting.
+13. **Approval behavior:** accepting a verified candidate keeps the existing working copy unchanged and marks it approved through its `review_decisions` record. Do not create another layout version or add another `version_label` on approval.
+14. **Retained-plan selection:** choosing A or B as the version to retain/view is a screen selection only and is not persisted in the database or represented as a reviewer approval.
+15. **Repair area limit:** for polygon repair, compute `abs(repaired_area - original_area) / original_area`. If the relative area change is greater than 1%, return HTTP 422 with element ID and reason. A zero/undefined original polygon area is rejected. Empty, multipart, and geometry-collection outcomes remain HTTP 422 regardless of area change. Do not apply this area calculation to point/linestring geometries.
+16. **Fixture profile identity:** every demo scenario declares an immutable `profile_version_id`; fixture manifests, API responses, evidence exports, and baseline records use that same ID. A scenario cannot silently pick whichever profile is currently default.
+
+## 20. Remaining corrections (authoritative overrides)
+
+This section overrides conflicting wording above and in v3.2 for the listed behavior. Keep the five-rule scope and all unlisted v3.2 contracts.
+
+1. **Server-owned Agnes run:** the server runs the complete propose, preview, verify, and retry cycle through `POST /api/v1/agnes/runs` with `{layout_version_id, target_finding_key, objective, profile_version_id}`. It returns the best candidate's `ProposalVerificationResponse`, or a concrete reason it stopped. The response attempt history includes each attempt's status, feedback, and nullable `after_assessment` (null for invalid attempts). Add any response fields to canonical TS/Python contracts together. This replaces the separate proposal, preview, and verification POSTs. Human approval remains a separate endpoint/action.
+2. **Preserve the R07 target pair:** after a proposal, the after-assessment always includes the target's original route/obstacle pair as a subject, even if the obstacle is now associated with another route. If the obstacle was removed and the original route still exists, report the original pair as PASS. Check any new nearest-route association normally, so a new obstruction can still produce REGRESSION. If the original route itself is missing or its state cannot be evaluated, use the applicable missing/indeterminate semantics. Keep the canonical public rule function signatures; the verification service can call a shared deterministic pair evaluator and add the target pair to the R07 subject results. Test reassociation and removal.
+3. **Persist subject results:** `rule_evaluations.subject_results` is stored as JSON and includes PASS subjects as well as failures/unknowns. This is needed for target-level verification when another subject keeps the aggregate rule at FAIL.
+4. **R01 config fields:** plan extent limits are `RuleConfig.min_plan_extent_m` and `RuleConfig.max_plan_extent_m`; the severity ratio is `RuleConfig.critical_width_ratio`. Compute `plan_extent_m` as the larger of normalized bounds width and height, then compare with the configured min/max. The demo values are in §18.1 and are profile data, not hidden constants.
+5. **Profiles and project identity:** implement `GET /api/v1/profiles`. A review is a project: use `project_id` in routes, API payloads, and persistence; do not introduce `review_id`.
+6. **Deferred acceptance criteria:** v3.2 acceptance criteria and test requirements that depend on R05, R06, R08, R09, or R10 behavior are deferred with those rules. They are not Stage A gates and are not demo claims.
+7. **Demo evidence location:** the Demo Evidence table belongs in the README, not as an application screen.
+
+---
+
+**Build-readiness condition:** Sections 1–20 now specify the demo scope, architecture, API surface, profile defaults, proposal/verification ownership, and baseline method. Stage A can begin against this blueprint. During implementation, encode the profile values in shared TS/Python contracts and freeze fixture expected results; validate the illustrative tolerances. Before the Agnes milestone, confirm real account/model access. These checks may reveal contract or fixture changes; record them here and in code without rewriting the whole blueprint. This is a functional-demo blueprint, not a certification or production deployment plan.

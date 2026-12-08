@@ -68,6 +68,8 @@ export function elementTypeLabel(type: LayoutElement["type"] | undefined): strin
 
 export function findingTitle(finding: RuleFinding): string {
   const labels: Record<string, string> = {
+    R01: "Units and plan bounds",
+    R02: "Geometry validity",
     CORRIDOR_CLEARANCE: "Corridor is too narrow",
     EXIT_OBSTRUCTION: "Exit route is blocked",
     EXIT_REACHABILITY: "Room exit access",
@@ -108,6 +110,8 @@ export function formatMeters(value: number | null | undefined): string {
 export function findingKeyLabel(key: string): string {
   const [rule, ...parts] = key.split(":");
   const title = ({
+    UNITS_VALIDATION: "Units and plan bounds",
+    GEOMETRY_VALIDATION: "Geometry validity",
     CORRIDOR_CLEARANCE: "Corridor clearance",
     EXIT_OBSTRUCTION: "Exit route obstruction",
     EXIT_REACHABILITY: "Room exit access",

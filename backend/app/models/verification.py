@@ -10,7 +10,6 @@ ProposalActionType = Literal[
     "move_element",
     "rotate_element",
     "remove_element",
-    "widen_opening",
     "flag_for_manual_redesign",
 ]
 
@@ -34,7 +33,6 @@ class ProposalAction(BaseModel):
     dx: float | None = None
     dy: float | None = None
     angle_deg: float | None = None
-    target_width_m: float | None = None
     reason: str = ""
 
 

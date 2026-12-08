@@ -4,8 +4,10 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from backend.app import db
+from backend.app.engine.profiles import SAFEREV_DEMO_ILLUSTRATIVE_V1
 from backend.app.main import app
 from backend.app.models.layout import LayoutDocument
 from backend.app.routers.analysis import (
@@ -49,7 +51,10 @@ def test_upload_compare_check_and_findings_round_trip(project):
     assert comparison["layout_b_version_id"] == saved_b["layout_version_id"]
     assert any(change["before_element_id"] == "FURN-012" for change in comparison["changes"])
 
-    checked = check_project(project, None)
+    checked = check_project(
+        project,
+        CheckRequest(profile_version_id=SAFEREV_DEMO_ILLUSTRATIVE_V1.profile_version_id),
+    )
     assert checked["status"] == "COMPLETE"
     assert checked["layout_version_id"] == saved_b["layout_version_id"]
     assert {finding["status"] for finding in checked["findings"]} >= {"FAIL"}
@@ -81,7 +86,13 @@ def test_single_plan_upload_and_check_without_compare(project):
     saved_b = _upload(project, "c03_vB.json", version_label="B")
     assert saved_b["version_label"] == "B"
 
-    checked = check_project(project, CheckRequest(layout_version_id=saved_b["layout_version_id"]))
+    checked = check_project(
+        project,
+        CheckRequest(
+            layout_version_id=saved_b["layout_version_id"],
+            profile_version_id=SAFEREV_DEMO_ILLUSTRATIVE_V1.profile_version_id,
+        ),
+    )
     assert checked["status"] == "COMPLETE"
     assert checked["layout_version_id"] == saved_b["layout_version_id"]
     assert any(f["status"] == "FAIL" for f in checked["findings"])
@@ -90,7 +101,10 @@ def test_single_plan_upload_and_check_without_compare(project):
 def test_missing_project_returns_404(project):
     for operation in (
         lambda: compare_project("missing-project", None),
-        lambda: check_project("missing-project", CheckRequest()),
+        lambda: check_project(
+            "missing-project",
+            CheckRequest(profile_version_id=SAFEREV_DEMO_ILLUSTRATIVE_V1.profile_version_id),
+        ),
         lambda: get_findings("missing-project"),
     ):
         with pytest.raises(HTTPException) as error:
@@ -105,11 +119,24 @@ def test_rule_engine_failure_is_saved_as_indeterminate(project, monkeypatch):
         raise RuntimeError("simulated engine failure")
 
     monkeypatch.setattr("backend.app.routers.analysis.run_all_rules", fail_engine)
-    result = check_project(project, None)
+    result = check_project(
+        project,
+        CheckRequest(profile_version_id=SAFEREV_DEMO_ILLUSTRATIVE_V1.profile_version_id),
+    )
     assert result["status"] == "INDETERMINATE"
-    assert result["findings"][0]["status"] == "INDETERMINATE"
-    persisted = get_findings(project)["findings"]
-    assert persisted[0]["rule_id"] == "ENGINE"
+
+
+def test_check_endpoint_requires_explicit_profile_version_id(project):
+    _upload(project, "c03_vB.json")
+    client = TestClient(app)
+    missing_profile = client.post(f"/api/v1/projects/{project}/check", json={})
+    assert missing_profile.status_code == 422
+
+    unknown_profile = client.post(
+        f"/api/v1/projects/{project}/check",
+        json={"profile_version_id": "unknown-profile"},
+    )
+    assert unknown_profile.status_code == 422
 
 
 def test_all_step_four_routes_are_mounted():

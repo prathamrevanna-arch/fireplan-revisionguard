@@ -1,16 +1,17 @@
 import { useState } from "react";
-import type { LayoutDocument, RuleConfig } from "@shared/schema";
+import type { LayoutDocument, ProfileVersion } from "@shared/schema";
 
 export interface ProjectSetupModalProps {
   open: boolean;
   loading: boolean;
+  profiles?: ProfileVersion[];
   submitError?: string | null;
   onClose: () => void;
   onCreateAndUpload: (
     name: string,
-    ruleConfig: RuleConfig,
     layoutA: LayoutDocument | null,
-    layoutB: LayoutDocument | null
+    layoutB: LayoutDocument | null,
+    profileVersionId: string
   ) => void;
 }
 
@@ -47,15 +48,14 @@ function validateLayoutJson(parsed: unknown): string | null {
 export function ProjectSetupModal({
   open,
   loading,
+  profiles = [],
   submitError,
   onClose,
   onCreateAndUpload,
 }: ProjectSetupModalProps) {
   const [mode, setMode] = useState<ReviewMode>("single");
+  const [selectedProfileId, setSelectedProfileId] = useState("");
   const [name, setName] = useState("Floor plan review");
-  const [minCorridor, setMinCorridor] = useState("1.2");
-  const [minDoor, setMinDoor] = useState("0.85");
-  const [exitBuffer, setExitBuffer] = useState("0.0");
   const [singleLayout, setSingleLayout] = useState<LayoutDocument | null>(null);
   const [layoutA, setLayoutA] = useState<LayoutDocument | null>(null);
   const [layoutB, setLayoutB] = useState<LayoutDocument | null>(null);
@@ -94,26 +94,11 @@ export function ProjectSetupModal({
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setParseError(null);
-    const mc = Number(minCorridor);
-    const md = Number(minDoor);
-    const eb = Number(exitBuffer);
-    if (
-      !Number.isFinite(mc) ||
-      mc <= 0 ||
-      !Number.isFinite(md) ||
-      md <= 0 ||
-      !Number.isFinite(eb) ||
-      eb < 0
-    ) {
-      setParseError("Enter a valid width for the corridor and door, and a zero or greater exit clearance.");
+
+    if (!selectedProfileId) {
+      setParseError("Select an assessment profile before creating the review.");
       return;
     }
-
-    const ruleConfig: RuleConfig = {
-      min_corridor_clearance_m: mc,
-      min_door_width_m: md,
-      exit_route_buffer_m: eb,
-    };
 
     if (mode === "single") {
       if (!singleLayout) {
@@ -122,9 +107,9 @@ export function ProjectSetupModal({
       }
       onCreateAndUpload(
         name.trim() || "Floor plan review",
-        ruleConfig,
         null,
-        { ...singleLayout, version_label: "B" }
+        { ...singleLayout, version_label: "B" },
+        selectedProfileId
       );
       return;
     }
@@ -136,12 +121,13 @@ export function ProjectSetupModal({
 
     onCreateAndUpload(
       name.trim() || "Floor plan review",
-      ruleConfig,
       { ...layoutA, version_label: "A" },
-      { ...layoutB, version_label: "B" }
+      { ...layoutB, version_label: "B" },
+      selectedProfileId
     );
   }
 
+  const selectedProfile = profiles.find((p) => p.profile_version_id === selectedProfileId) ?? null;
   const displayedError = parseError || submitError || null;
 
   return (
@@ -214,43 +200,53 @@ export function ProjectSetupModal({
             />
           </label>
 
-          <fieldset className="rg-fieldset">
-            <legend>
-              Demo safety settings <small>These example values do not certify code compliance.</small>
-            </legend>
-            <div className="rg-threshold-grid">
-              <label className="dxf-field">
-                <span>Minimum clear corridor width (m)</span>
-                <input
-                  type="number"
-                  step="0.05"
-                  min="0.1"
-                  value={minCorridor}
-                  onChange={(e) => setMinCorridor(e.target.value)}
-                />
-              </label>
-              <label className="dxf-field">
-                <span>Minimum door width (m)</span>
-                <input
-                  type="number"
-                  step="0.05"
-                  min="0.1"
-                  value={minDoor}
-                  onChange={(e) => setMinDoor(e.target.value)}
-                />
-              </label>
-              <label className="dxf-field">
-                <span>Clear space around an exit route (m)</span>
-                <input
-                  type="number"
-                  step="0.05"
-                  min="0"
-                  value={exitBuffer}
-                  onChange={(e) => setExitBuffer(e.target.value)}
-                />
-              </label>
+          <label className="dxf-field">
+            <span>Assessment profile</span>
+            <select
+              aria-label="Assessment profile"
+              value={selectedProfileId}
+              onChange={(e) => {
+                setSelectedProfileId(e.target.value);
+                setParseError(null);
+              }}
+            >
+              <option value="">Select an assessment profile…</option>
+              {profiles.map((profile) => (
+                <option key={profile.profile_version_id} value={profile.profile_version_id}>
+                  {profile.name} ({profile.profile_version_id})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {selectedProfile && (
+            <div className="rg-subcard" aria-label="Active profile thresholds">
+              <div className="rg-row-between">
+                <strong>{selectedProfile.name}</strong>
+                <span className="rg-mono-meta">{selectedProfile.verification_status}</span>
+              </div>
+              <p className="rg-mono-meta">
+                Enabled rules: {selectedProfile.enabled_rule_ids.join(", ")} · Deferred in this demo: R05, R06, R08, R09, R10
+              </p>
+              <dl className="rg-kv-list">
+                <div>
+                  <dt>Plan extent range (R01)</dt>
+                  <dd>{selectedProfile.rule_config.min_plan_extent_m}–{selectedProfile.rule_config.max_plan_extent_m} m</dd>
+                </div>
+                <div>
+                  <dt>Minimum clear corridor width (R04)</dt>
+                  <dd>
+                    {selectedProfile.rule_config.min_corridor_clearance_m} m (critical ratio {selectedProfile.rule_config.critical_width_ratio})
+                  </dd>
+                </div>
+                <div>
+                  <dt>Exit route clearance buffer (R07)</dt>
+                  <dd>{selectedProfile.rule_config.exit_route_buffer_m} m</dd>
+                </div>
+              </dl>
+              <p className="rg-muted-note">Read-only profile thresholds; these illustrative values do not certify code compliance.</p>
             </div>
-          </fieldset>
+          )}
 
           {mode === "single" ? (
             <div className="rg-upload-grid">

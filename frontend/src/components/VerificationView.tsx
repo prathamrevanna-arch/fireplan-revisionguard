@@ -1,38 +1,33 @@
 import { useState } from "react";
-import type { ApprovalDecision, ApprovalRecord } from "@shared/schema";
+import type { AgnesRunAttempt, ApprovalDecision, ApprovalRecord } from "@shared/schema";
 import type { ApiError, VerifyResponse } from "../api/client";
 import { StatusBadge } from "./StatusBadge";
 import { findingKeyLabel, readableError, verificationCopy } from "../utils/presentation";
 
-export interface VerificationAttempt {
-  iteration: number;
-  actionSummary: string;
-  verification: VerifyResponse["verification"];
-  verificationId: string;
-}
-
 export interface VerificationViewProps {
   activeVerification: VerifyResponse | null;
-  history: VerificationAttempt[];
+  attempts: AgnesRunAttempt[];
+  stopReason?: string | null;
   approval: ApprovalRecord | null;
   approveLoading: boolean;
-  proposeLoading: boolean;
-  verifyError: ApiError | null;
-  onReviseWithAgnes: () => void;
+  runLoading: boolean;
+  runError: ApiError | null;
+  onRunAgnes: () => void;
   onApproveDecision: (decision: ApprovalDecision, note: string) => void;
-  onRetryVerify: () => void;
+  onRetryRun: () => void;
 }
 
 export function VerificationView({
   activeVerification,
-  history,
+  attempts,
+  stopReason,
   approval,
   approveLoading,
-  proposeLoading,
-  verifyError,
-  onReviseWithAgnes,
+  runLoading,
+  runError,
+  onRunAgnes,
   onApproveDecision,
-  onRetryVerify,
+  onRetryRun,
 }: VerificationViewProps) {
   const [reviewerNote, setReviewerNote] = useState("");
 
@@ -55,15 +50,15 @@ export function VerificationView({
       </div>
 
       <div className="rg-panel-body">
-        {verifyError && (
+        {runError && (
           <div role="alert" className="rg-alert rg-alert-error">
             <div className="rg-alert-title">
-              We couldn’t check this suggestion
+              We couldn’t complete the Agnes check
             </div>
-            <p>{readableError(verifyError.detail)}</p>
-            {verifyError.retryable && (
+            <p>{readableError(runError.detail)}</p>
+            {runError.retryable && (
               <div className="rg-alert-actions">
-                <button type="button" className="secondary-button" onClick={onRetryVerify}>
+                <button type="button" className="secondary-button" onClick={onRetryRun}>
                   Try again
                 </button>
               </div>
@@ -73,9 +68,11 @@ export function VerificationView({
 
         {!activeVerification || !v ? (
           <p className="rg-muted-note">
-            {verifyError
-              ? "Request another suggestion or revise the plan yourself."
-              : "First request a suggestion. Then check whether it fixes the issue without creating another one."}
+            {stopReason
+              ? `Run stopped: ${stopReason}`
+              : runError
+              ? "Adjust the objective or revise the plan yourself."
+              : "Run Agnes above to propose a change and check all five enabled rules automatically."}
           </p>
         ) : (
           <>
@@ -141,12 +138,10 @@ export function VerificationView({
               <button
                 type="button"
                 className="rg-revise-button rg-full-width"
-                disabled={proposeLoading}
-                onClick={onReviseWithAgnes}
+                disabled={runLoading}
+                onClick={onRunAgnes}
               >
-                {proposeLoading
-                  ? "Getting another suggestion…"
-                  : `Ask for another suggestion (${activeVerification.iteration + 1} of 3)`}
+                {runLoading ? "Running Agnes…" : "Ask Agnes for another run"}
               </button>
             )}
 
@@ -225,16 +220,20 @@ export function VerificationView({
           </>
         )}
 
-        {history.length > 0 && (
+        {attempts.length > 0 && (
           <div className="rg-history">
-            <p className="eyebrow">PAST SUGGESTIONS · {history.length}</p>
+            <p className="eyebrow">PROPOSAL ATTEMPTS · {attempts.length}</p>
             <ul className="rg-history-list">
-              {history.map((item) => (
-                <li key={item.verificationId} className="rg-history-item">
+              {attempts.map((item) => (
+                <li key={item.attempt_number} className="rg-history-item">
                   <span className="rg-mono-key">
-                    Attempt {item.iteration}
+                    Attempt {item.attempt_number} (retries: {item.transport_retries})
                   </span>
-                  <StatusBadge status={item.verification.status} />
+                  {item.verification ? (
+                    <StatusBadge status={item.verification.status} />
+                  ) : (
+                    <span className="rg-mono-meta">{item.status}</span>
+                  )}
                 </li>
               ))}
             </ul>

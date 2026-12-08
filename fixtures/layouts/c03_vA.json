@@ -2,6 +2,9 @@
   "layout_version_id": "fixture-c03-a",
   "version_label": "A",
   "units": "m",
+  "source_units": "m",
+  "unit_resolution_status": "DECLARED",
+  "transform": {"scale_factor_to_m": 1.0, "origin_offset_m": [0.0, 0.0], "rotation_deg": 0.0, "is_mirrored": false},
   "bounds": [0, 0, 14, 4],
   "warnings": [],
   "elements": [

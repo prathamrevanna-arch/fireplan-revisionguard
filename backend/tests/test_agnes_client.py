@@ -14,7 +14,8 @@ from backend.app.ai.agnes_client import (
     AgnesTransientError,
 )
 from backend.app.ai.context_builder import build_proposal_context
-from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
+from backend.app.models.layout import LayoutDocument, RuleFinding
+from backend.tests.mocks import default_rule_config
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures" / "layouts"
@@ -33,11 +34,14 @@ def _sample_context():
         affected_elements=["ROUTE-01", "FURN-012"],
         measured_value=0.0,
         required_value=0.0,
+        unit="m",
         pinch_point=(8.75, 2.0),
+        evidence_geometry=[],
+        evidence_metrics={},
         explanation="FURN-012 overlaps ROUTE-01.",
         layout_version_id="fixture-c03-b",
     )
-    return build_proposal_context(layout, finding, RuleConfig())
+    return build_proposal_context(layout, finding, default_rule_config())
 
 
 def _ok_response(content: str, finish_reason: str = "stop") -> httpx.Response:
@@ -93,77 +97,39 @@ def test_agnes_client_success_and_free_quota_logging(caplog):
     assert "secret-key-xyz" not in caplog.text
 
 
-def test_agnes_client_repair_retry_on_malformed_json():
+def test_agnes_client_rejects_malformed_or_truncated_without_hidden_repair():
     calls = 0
 
-    def handler(_: httpx.Request) -> httpx.Response:
+    def handler_bad(_: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
-        if calls == 1:
-            return _ok_response("{not valid json")
-        return _ok_response(
-            json.dumps(
-                {
-                    "action": "remove_element",
-                    "element_id": "FURN-012",
-                    "reason": "Remove movable cabinet",
-                }
-            )
-        )
+        return _ok_response("{not valid json")
 
     client = AgnesClient(
         api_key="secret-key-xyz",
-        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler_bad)),
     )
-    result = client.propose_fix(_sample_context())
+    with pytest.raises(AgnesResponseError, match="Invalid ProposalAction JSON"):
+        client.propose_fix(_sample_context())
+    assert calls == 1  # Corrective call happens as a visible proposal attempt in run_agnes_cycle
 
-    assert calls == 2
-    assert result.repair_attempted is True
-    assert result.proposal.action == "remove_element"
+    trunc_calls = 0
 
+    def handler_trunc(_: httpx.Request) -> httpx.Response:
+        nonlocal trunc_calls
+        trunc_calls += 1
+        return _ok_response('{"action": "move_ele', finish_reason="length")
 
-def test_agnes_client_truncation_retries_once_at_4096():
-    seen_max_tokens: list[int] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content.decode("utf-8"))
-        seen_max_tokens.append(body["max_tokens"])
-        if len(seen_max_tokens) == 1:
-            return _ok_response('{"action": "move_ele', finish_reason="length")
-        return _ok_response(
-            json.dumps(
-                {
-                    "action": "move_element",
-                    "element_id": "FURN-012",
-                    "dx": 3.0,
-                    "dy": 0.0,
-                }
-            )
-        )
-
-    client = AgnesClient(
+    trunc_client = AgnesClient(
         api_key="secret-key-xyz",
-        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler_trunc)),
     )
-    result = client.propose_fix(_sample_context())
-
-    assert seen_max_tokens == [2048, 4096]
-    assert result.truncation_retried is True
-
-    # If still truncated at 4096, fail clearly
-    always_truncated = AgnesClient(
-        api_key="secret-key-xyz",
-        http_client=httpx.Client(
-            transport=httpx.MockTransport(
-                lambda _: _ok_response('{"partial":', finish_reason="length")
-            )
-        ),
-    )
-    with pytest.raises(AgnesResponseError, match="4096"):
-        always_truncated.propose_fix(_sample_context())
+    with pytest.raises(AgnesResponseError, match="truncated"):
+        trunc_client.propose_fix(_sample_context())
+    assert trunc_calls == 1
 
 
-def test_agnes_client_transient_429_5xx_timeout_retries_with_backoff():
+def test_agnes_client_transient_429_5xx_timeout_caps_at_two_retries():
     calls = 0
     sleeps: list[float] = []
 
@@ -174,8 +140,6 @@ def test_agnes_client_transient_429_5xx_timeout_retries_with_backoff():
             raise httpx.ReadTimeout("timed out")
         if calls == 2:
             return httpx.Response(429, text="rate limit exceeded")
-        if calls == 3:
-            return httpx.Response(503, text="upstream unavailable")
         return _ok_response(
             json.dumps(
                 {
@@ -194,20 +158,27 @@ def test_agnes_client_transient_429_5xx_timeout_retries_with_backoff():
     )
     result = client.propose_fix(_sample_context())
 
-    assert calls == 4
-    assert result.transient_retries == 3
-    assert sleeps == [1.1, 2.1, 4.1]
+    assert calls == 3
+    assert result.transient_retries == 2
+    assert sleeps == [1.1, 2.1]
 
-    # Exhausting 3 retries raises AgnesTransientError
+    # Exhausting 2 retries (initial call + 2 retries = 3 calls total) raises AgnesTransientError
+    exhausted_calls = 0
+
+    def always_502(_: httpx.Request) -> httpx.Response:
+        nonlocal exhausted_calls
+        exhausted_calls += 1
+        return httpx.Response(502, text="bad gateway")
+
     exhausted = AgnesClient(
         api_key="secret-key-xyz",
-        http_client=httpx.Client(
-            transport=httpx.MockTransport(lambda _: httpx.Response(502, text="bad gateway"))
-        ),
+        http_client=httpx.Client(transport=httpx.MockTransport(always_502)),
         sleep_fn=lambda _s: None,
     )
-    with pytest.raises(AgnesTransientError):
+    with pytest.raises(AgnesTransientError) as exc_info:
         exhausted.propose_fix(_sample_context())
+    assert exhausted_calls == 3
+    assert exc_info.value.transient_retries == 2
 
 
 def test_agnes_client_terminal_auth_and_quota_errors_and_redaction():
@@ -238,66 +209,28 @@ def test_agnes_client_terminal_auth_and_quota_errors_and_redaction():
     assert "super-secret-key" not in str(exc_info.value)
 
 
-def test_agnes_client_rejects_zero_displacement_and_repairs_or_falls_back():
+def test_agnes_client_rejects_zero_displacement_without_synthesized_fallback():
     calls = 0
 
-    def handler_repairs(_: httpx.Request) -> httpx.Response:
+    def handler_zero(_: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
-        if calls == 1:
-            return _ok_response(
-                json.dumps(
-                    {
-                        "action": "move_element",
-                        "element_id": "FURN-012",
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "reason": "No-op zero move",
-                    }
-                )
-            )
         return _ok_response(
             json.dumps(
                 {
                     "action": "move_element",
                     "element_id": "FURN-012",
-                    "dx": 2.5,
+                    "dx": 0.0,
                     "dy": 0.0,
-                    "reason": "Repaired move",
+                    "reason": "No-op zero move",
                 }
             )
         )
 
     client = AgnesClient(
         api_key="secret-key-xyz",
-        http_client=httpx.Client(transport=httpx.MockTransport(handler_repairs)),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler_zero)),
     )
-    res = client.propose_fix(_sample_context())
-    assert calls == 2
-    assert res.repair_attempted is True
-    assert res.proposal.action == "move_element"
-    assert res.proposal.dx == 2.5
-
-    # If repair also returns zero displacement, fall back to flag_for_manual_redesign
-    fallback_client = AgnesClient(
-        api_key="secret-key-xyz",
-        http_client=httpx.Client(
-            transport=httpx.MockTransport(
-                lambda _: _ok_response(
-                    json.dumps(
-                        {
-                            "action": "move_element",
-                            "element_id": "FURN-012",
-                            "dx": 0.0,
-                            "dy": 0.0,
-                            "reason": "Still zero",
-                        }
-                    )
-                )
-            )
-        ),
-    )
-    fb_res = fallback_client.propose_fix(_sample_context())
-    assert fb_res.repair_attempted is True
-    assert fb_res.proposal.action == "flag_for_manual_redesign"
-    assert fb_res.proposal.element_id == "FURN-012"
+    with pytest.raises(AgnesResponseError, match="cannot be zero"):
+        client.propose_fix(_sample_context())
+    assert calls == 1

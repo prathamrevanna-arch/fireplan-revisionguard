@@ -417,10 +417,20 @@ def import_staged_dxf(
         raise DxfImportError("No supported geometry was imported. Map at least one supported layer to a compatible layout element type.")
     if any(element["type"] == "corridor" and element["geometry"]["kind"] == "polygon" for element in elements):
         warnings.append("Review imported corridor shapes; non-rectangular corridors need properties.spine before clearance checking.")
+    source_units_map = {1.0: "m", 0.001: "mm", 0.01: "cm", 0.3048: "ft", 0.0254: "in"}
+    source_units = source_units_map.get(round(scale, 6), "UNKNOWN")
     layout = LayoutDocument.model_validate({
         "layout_version_id": f"dxf-{uuid.uuid4()}",
         "version_label": version_label,
         "units": "m",
+        "source_units": source_units,
+        "unit_resolution_status": "DECLARED" if unit_scale is None else "CONFIRMED_IN_PREFLIGHT",
+        "transform": {
+            "scale_factor_to_m": scale,
+            "origin_offset_m": [0.0, 0.0],
+            "rotation_deg": 0.0,
+            "is_mirrored": False,
+        },
         "bounds": _bounds(elements),
         "elements": elements,
         "warnings": list(dict.fromkeys(warnings)),

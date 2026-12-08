@@ -8,8 +8,9 @@ from backend.app.ai.context_builder import (
     build_proposal_context,
 )
 from backend.app.engine.baseline import DEFAULT_SHIFT_DISTANCE_M, propose_baseline_fix
-from backend.app.models.layout import LayoutDocument, RuleConfig, RuleFinding
+from backend.app.models.layout import LayoutDocument, RuleFinding
 from backend.app.models.verification import ProposalAction
+from backend.tests.mocks import default_rule_config
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures" / "layouts"
@@ -36,7 +37,10 @@ def _make_finding(
         affected_elements=affected_elements or ["ROUTE-01", "FURN-012"],
         measured_value=0.0,
         required_value=0.0,
+        unit="m",
         pinch_point=pinch_point,
+        evidence_geometry=[],
+        evidence_metrics={},
         explanation="Test finding.",
         layout_version_id="fixture-c03-b",
     )
@@ -48,7 +52,11 @@ def test_context_builder_spatial_boundary_and_ordering():
             "layout_version_id": "ctx-boundary",
             "version_label": "B",
             "units": "m",
+            "source_units": "m",
+            "unit_resolution_status": "DECLARED",
+            "transform": {"scale_factor_to_m": 1.0, "origin_offset_m": [0.0, 0.0], "rotation_deg": 0.0, "is_mirrored": False},
             "bounds": [0, 0, 20, 10],
+            "warnings": [],
             "elements": [
                 {
                     "id": "ROUTE-01",
@@ -107,7 +115,7 @@ def test_context_builder_spatial_boundary_and_ordering():
         pinch_point=(2.0, 1.0),
     )
 
-    ctx = build_proposal_context(layout, finding, RuleConfig())
+    ctx = build_proposal_context(layout, finding, default_rule_config())
     ids = [el.id for el in ctx.relevant_elements]
 
     assert ids == sorted(ids)
@@ -170,7 +178,11 @@ def test_baseline_falls_back_to_manual_redesign_on_invalid_move_or_missing_direc
             "layout_version_id": "tight-bounds",
             "version_label": "B",
             "units": "m",
+            "source_units": "m",
+            "unit_resolution_status": "DECLARED",
+            "transform": {"scale_factor_to_m": 1.0, "origin_offset_m": [0.0, 0.0], "rotation_deg": 0.0, "is_mirrored": False},
             "bounds": [0, 0, 10, 4],
+            "warnings": [],
             "elements": [
                 {
                     "id": "ROUTE-01",
@@ -202,7 +214,11 @@ def test_baseline_falls_back_to_manual_redesign_on_invalid_move_or_missing_direc
             "layout_version_id": "concentric",
             "version_label": "B",
             "units": "m",
+            "source_units": "m",
+            "unit_resolution_status": "DECLARED",
+            "transform": {"scale_factor_to_m": 1.0, "origin_offset_m": [0.0, 0.0], "rotation_deg": 0.0, "is_mirrored": False},
             "bounds": [0, 0, 10, 10],
+            "warnings": [],
             "elements": [
                 {
                     "id": "ROUTE-01",
