@@ -83,7 +83,7 @@ describe("ProjectSetupModal", () => {
       />
     );
 
-    const fileInput = screen.getByLabelText(/Choose floor plan/i);
+    const fileInput = screen.getByLabelText(/Choose LayoutDocument/i);
     const file = new File([JSON.stringify(validPlan)], "plan.json", {
       type: "application/json",
     });
@@ -128,11 +128,21 @@ describe("ProjectSetupModal", () => {
       />
     );
 
+    expect(
+      screen.getByText(/SafeRev LayoutDocument JSON file/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Branching T\/Y corridors must be split into non-overlapping mapped corridor segments/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Arbitrary JSON schemas, DXF files, and deferred rules/i)
+    ).toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText(/Assessment profile/i), {
       target: { value: "saferev-demo-illustrative-v1" },
     });
 
-    const fileInput = screen.getByLabelText(/Choose floor plan/i);
+    const fileInput = screen.getByLabelText(/Choose LayoutDocument/i);
 
     const badJsonFile = new File(["{not json"], "broken.json", {
       type: "application/json",
@@ -154,6 +164,194 @@ describe("ProjectSetupModal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Create review/i }));
     expect(onCreateAndUpload).not.toHaveBeenCalled();
+
+    const nonMetricFile = new File(
+      [JSON.stringify({ ...validPlan, units: "ft" })],
+      "imperial.json",
+      { type: "application/json" }
+    );
+    fireEvent.change(fileInput, { target: { files: [nonMetricFile] } });
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/Unsupported normalized units "ft"/i);
+    });
+
+    const missingTransformFile = new File(
+      [
+        JSON.stringify({
+          layout_version_id: "no-transform-1",
+          units: "m",
+          source_units: "m",
+          unit_resolution_status: "DECLARED",
+          bounds: [0, 0, 10, 6],
+          elements: [],
+        }),
+      ],
+      "no-transform.json",
+      { type: "application/json" }
+    );
+    fireEvent.change(fileInput, { target: { files: [missingTransformFile] } });
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/missing or invalid transform/i);
+    });
+
+    const boolCoordFile = new File(
+      [
+        JSON.stringify({
+          ...validPlan,
+          elements: [
+            {
+              id: "EXIT-BAD",
+              type: "exit",
+              geometry: { kind: "point", coordinates: [true, 2] },
+              properties: {},
+              source_ref: { format: "json", confidence: 1 },
+            },
+          ],
+        }),
+      ],
+      "bool-coord.json",
+      { type: "application/json" }
+    );
+    fireEvent.change(fileInput, { target: { files: [boolCoordFile] } });
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/point geometry must use finite numeric/i);
+    });
+
+    const shortLineFile = new File(
+      [
+        JSON.stringify({
+          ...validPlan,
+          elements: [
+            {
+              id: "DOOR-BAD",
+              type: "door",
+              geometry: { kind: "linestring", coordinates: [[1, 2]] },
+              properties: { connects: ["ROOM-A", "CORR-A"] },
+              source_ref: { format: "json", confidence: 1 },
+            },
+          ],
+        }),
+      ],
+      "short-line.json",
+      { type: "application/json" }
+    );
+    fireEvent.change(fileInput, { target: { files: [shortLineFile] } });
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/linestring geometry must contain at least two/i);
+    });
+
+    const unclosedPolygonFile = new File(
+      [
+        JSON.stringify({
+          ...validPlan,
+          elements: [
+            {
+              id: "CORR-UNCLOSED",
+              type: "corridor",
+              geometry: {
+                kind: "polygon",
+                coordinates: [[[0, 0], [10, 0], [10, 2], [0, 2]]],
+              },
+              properties: {},
+              source_ref: { format: "json", confidence: 1 },
+            },
+          ],
+        }),
+      ],
+      "unclosed-poly.json",
+      { type: "application/json" }
+    );
+    fireEvent.change(fileInput, { target: { files: [unclosedPolygonFile] } });
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/polygon rings must be closed/i);
+    });
+
+    const tooShortRingFile = new File(
+      [
+        JSON.stringify({
+          ...validPlan,
+          elements: [
+            {
+              id: "CORR-SHORT-RING",
+              type: "corridor",
+              geometry: {
+                kind: "polygon",
+                coordinates: [[[0, 0], [10, 0], [0, 0]]],
+              },
+              properties: {},
+              source_ref: { format: "json", confidence: 1 },
+            },
+          ],
+        }),
+      ],
+      "short-ring.json",
+      { type: "application/json" }
+    );
+    fireEvent.change(fileInput, { target: { files: [tooShortRingFile] } });
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/polygon rings must contain at least four/i);
+    });
+
+    const extraGeomKeyFile = new File(
+      [
+        JSON.stringify({
+          ...validPlan,
+          elements: [
+            {
+              id: "CORR-EXTRA-KEY",
+              type: "corridor",
+              geometry: {
+                kind: "polygon",
+                coordinates: [[[0, 0], [10, 0], [10, 2], [0, 2], [0, 0]]],
+                extra_field: "unexpected",
+              },
+              properties: {},
+              source_ref: { format: "json", confidence: 1 },
+            },
+          ],
+        }),
+      ],
+      "extra-geom-key.json",
+      { type: "application/json" }
+    );
+    fireEvent.change(fileInput, { target: { files: [extraGeomKeyFile] } });
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/unsupported extra field\(s\): extra_field/i);
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Create review/i }));
+    expect(onCreateAndUpload).not.toHaveBeenCalled();
+
+    const validAllKindsFile = new File(
+      [
+        JSON.stringify({
+          ...validPlan,
+          layout_version_id: "all-kinds-valid",
+          elements: [
+            validPlan.elements[0],
+            {
+              id: "DOOR-OK",
+              type: "door",
+              geometry: { kind: "linestring", coordinates: [[0, 0], [0, 1]] },
+              properties: { connects: ["SUITE-1", "CORR-01"] },
+              source_ref: { format: "json", confidence: 1 },
+            },
+            {
+              id: "EXIT-OK",
+              type: "exit",
+              geometry: { kind: "point", coordinates: [10, 1] },
+              properties: {},
+              source_ref: { format: "json", confidence: 1 },
+            },
+          ],
+        }),
+      ],
+      "valid-all-kinds.json",
+      { type: "application/json" }
+    );
+    fireEvent.change(fileInput, { target: { files: [validAllKindsFile] } });
+    await waitFor(() => {
+      expect(screen.getByText(/Current plan ready \(all-kinds-valid\)/i)).toBeInTheDocument();
+    });
   });
 
   it("preserves the two-plan A/B comparison flow", async () => {
@@ -185,10 +383,10 @@ describe("ProjectSetupModal", () => {
       { type: "application/json" }
     );
 
-    fireEvent.change(screen.getByLabelText(/Choose earlier plan/i), {
+    fireEvent.change(screen.getByLabelText(/Choose earlier LayoutDocument/i), {
       target: { files: [fileA] },
     });
-    fireEvent.change(screen.getByLabelText(/Choose current plan/i), {
+    fireEvent.change(screen.getByLabelText(/Choose current LayoutDocument/i), {
       target: { files: [fileB] },
     });
 

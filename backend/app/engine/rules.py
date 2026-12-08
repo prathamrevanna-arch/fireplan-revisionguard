@@ -344,13 +344,30 @@ def _evaluate_r02(
     )
 
 
+def _poly_parts(geom: BaseGeometry) -> list[Polygon]:
+    if geom.is_empty:
+        return []
+    if isinstance(geom, Polygon):
+        return [geom] if geom.area > 0 else []
+    geoms = getattr(geom, "geoms", None)
+    if geoms is None:
+        return []
+    parts: list[Polygon] = []
+    for part in geoms:
+        parts.extend(_poly_parts(part))
+    return parts
+
+
 def _corridor_spine(element: LayoutElement, geom: BaseGeometry) -> LineString:
     raw = element.properties.spine
     if raw:
         return LineString(raw)
     if not isinstance(geom, Polygon) or not geom.equals(geom.convex_hull):
-        raise GeometryValidationError("non-rectangular corridor needs properties.spine")
-    rect = list(geom.minimum_rotated_rectangle.exterior.coords)[:4]
+        raise GeometryValidationError("Corridor shape needs an explicit spine to measure clearance.")
+    mrr = geom.minimum_rotated_rectangle
+    if mrr.area <= 0 or abs(geom.area - mrr.area) > 0.01 * mrr.area:
+        raise GeometryValidationError("Corridor shape needs an explicit spine to measure clearance.")
+    rect = list(mrr.exterior.coords)[:4]
     edges = [(Point(rect[i]).distance(Point(rect[(i + 1) % 4])), i) for i in range(4)]
     long_i = max(edges)[1]
     a, b = Point(rect[long_i]), Point(rect[(long_i + 1) % 4])
@@ -358,10 +375,176 @@ def _corridor_spine(element: LayoutElement, geom: BaseGeometry) -> LineString:
     length = math.hypot(dx, dy)
     ux, uy = dx / length, dy / length
     center = geom.centroid
-    half = length / 2
-    return LineString(
-        [(center.x - ux * half, center.y - uy * half), (center.x + ux * half, center.y + uy * half)]
+    minx, miny, maxx, maxy = geom.bounds
+    span = math.hypot(maxx - minx, maxy - miny) + 1.0
+    axis_line = LineString(
+        [(center.x - ux * span, center.y - uy * span), (center.x + ux * span, center.y + uy * span)]
     )
+    parts = _line_parts(geom.intersection(axis_line))
+    if not parts:
+        raise GeometryValidationError("Corridor shape needs an explicit spine to measure clearance.")
+    return max(parts, key=lambda seg: seg.length)
+
+
+def _validate_corridor_spine_coverage(
+    geom: BaseGeometry,
+    spine: LineString,
+    geometry_config: GeometryConfig,
+) -> None:
+    """Verify exact geometric coverage of the corridor polygon by its spine without extra tolerances."""
+    fp_eps = 1e-9
+    if (
+        not geom.buffer(fp_eps).covers(spine)
+        or geom.intersection(spine).length <= fp_eps
+    ):
+        raise GeometryValidationError(
+            "Explicit corridor spine leaves the corridor polygon or has zero interior length."
+        )
+
+    coords = list(spine.coords)
+    if len(coords) < 2:
+        raise GeometryValidationError("Explicit corridor spine must contain at least two points.")
+
+    if not spine.is_closed:
+        start_dist = geom.boundary.distance(Point(coords[0]))
+        end_dist = geom.boundary.distance(Point(coords[-1]))
+        if start_dist > fp_eps or end_dist > fp_eps:
+            raise GeometryValidationError(
+                "Explicit corridor spine does not reach the corridor boundary across its full length."
+            )
+
+    minx, miny, maxx, maxy = geom.bounds
+    span = math.hypot(maxx - minx, maxy - miny) + 1.0
+    rings = [geom.exterior, *geom.interiors] if isinstance(geom, Polygon) else []
+    verts = [Point(c[:2]) for r in rings for c in r.coords]
+    covered: list[BaseGeometry] = []
+    seg_end_transects: list[
+        tuple[
+            int,
+            tuple[tuple[float, ...], tuple[float, ...]],
+            tuple[tuple[float, ...], tuple[float, ...]],
+        ]
+    ] = []
+
+    for idx in range(len(coords) - 1):
+        a, b = Point(coords[idx]), Point(coords[idx + 1])
+        seg_len = a.distance(b)
+        if seg_len <= fp_eps:
+            continue
+        dx, dy = (b.x - a.x) / seg_len, (b.y - a.y) / seg_len
+        nx, ny = -dy, dx
+
+        ts: set[float] = {0.0, seg_len}
+        t = geometry_config.corridor_max_sample_step_m
+        while t < seg_len:
+            ts.add(round(t, 6))
+            t += geometry_config.corridor_max_sample_step_m
+        for v in verts:
+            proj = (v.x - a.x) * dx + (v.y - a.y) * dy
+            if 0.0 <= proj <= seg_len:
+                ts.add(proj)
+
+        sorted_ts = sorted(ts)
+        segs_t: list[tuple[float, tuple[tuple[float, ...], tuple[float, ...]]]] = []
+        for t in sorted_ts:
+            p = Point(a.x + dx * t, a.y + dy * t)
+            tr = LineString(
+                [(p.x - nx * span, p.y - ny * span), (p.x + nx * span, p.y + ny * span)]
+            )
+            parts = _line_parts(tr.intersection(geom))
+            if not parts:
+                continue
+            nearest = min(parts, key=lambda s: s.distance(p))
+            if nearest.distance(p) > fp_eps:
+                continue
+
+            c0, c1 = nearest.coords[0], nearest.coords[-1]
+            s0 = (c0[0] - p.x) * nx + (c0[1] - p.y) * ny
+            s1 = (c1[0] - p.x) * nx + (c1[1] - p.y) * ny
+            low, high = (c0, c1) if s0 <= s1 else (c1, c0)
+
+            for end_pt in (low, high):
+                tip = Point(end_pt)
+                if p.distance(tip) <= fp_eps * 2.0:
+                    continue
+                narrow_hits = 0
+                for frac in (0.6, 0.8):
+                    q = Point(p.x + (tip.x - p.x) * frac, p.y + (tip.y - p.y) * frac)
+                    if not geom.covers(q):
+                        break
+                    ax = LineString(
+                        [(q.x - dx * span, q.y - dy * span), (q.x + dx * span, q.y + dy * span)]
+                    )
+                    ax_parts = _line_parts(ax.intersection(geom))
+                    if not ax_parts:
+                        break
+                    ax_near = min(ax_parts, key=lambda s: s.distance(q))
+                    if (
+                        ax_near.distance(q) <= fp_eps
+                        and not ax_near.intersects(spine.buffer(fp_eps))
+                        and spine.distance(q) > ax_near.length + fp_eps
+                    ):
+                        narrow_hits += 1
+                if narrow_hits == 2:
+                    raise GeometryValidationError(
+                        "Explicit corridor spine does not cover an unspined corridor branch; supply a full multi-segment spine or split into non-overlapping corridor segments."
+                    )
+
+            segs_t.append((t, (low, high)))
+
+        if segs_t:
+            seg_end_transects.append((idx, segs_t[0][1], segs_t[-1][1]))
+
+        # Intersect exact perpendicular slabs between consecutive sorted stations and keep
+        # only components traversed by this segment sub-span (excluding unrelated arms).
+        for k in range(len(sorted_ts) - 1):
+            t0, t1 = sorted_ts[k], sorted_ts[k + 1]
+            if t1 - t0 <= fp_eps:
+                continue
+            p0 = Point(a.x + dx * t0, a.y + dy * t0)
+            p1 = Point(a.x + dx * t1, a.y + dy * t1)
+            sub_slab = Polygon(
+                [
+                    (p0.x - nx * span, p0.y - ny * span),
+                    (p0.x + nx * span, p0.y + ny * span),
+                    (p1.x + nx * span, p1.y + ny * span),
+                    (p1.x - nx * span, p1.y - ny * span),
+                    (p0.x - nx * span, p0.y - ny * span),
+                ]
+            )
+            sub_line = LineString([p0, p1])
+            for piece in _poly_parts(geom.intersection(sub_slab)):
+                if piece.intersection(sub_line).length > fp_eps:
+                    covered.append(piece)
+
+    for k in range(len(seg_end_transects) - 1):
+        _, _, prev_end = seg_end_transects[k]
+        idx_next, next_start, _ = seg_end_transects[k + 1]
+        a = Point(coords[idx_next - 1])
+        b = Point(coords[idx_next])
+        c = Point(coords[idx_next + 1])
+        v1x, v1y = b.x - a.x, b.y - a.y
+        v2x, v2y = c.x - b.x, c.y - b.y
+        cross = v1x * v2y - v1y * v2x
+        if abs(cross) <= 1e-12:
+            continue
+        prev_out = prev_end[0] if cross > 0 else prev_end[1]
+        next_out = next_start[0] if cross > 0 else next_start[1]
+        outer_corner = Point(prev_out[0] + next_out[0] - b.x, prev_out[1] + next_out[1] - b.y)
+        miter = Polygon([b, Point(prev_out), outer_corner, Point(next_out), b]).buffer(0)
+        if miter.is_valid and miter.area > 0:
+            covered.append(miter.intersection(geom))
+
+    if not covered:
+        raise GeometryValidationError(
+            "Explicit corridor spine does not cover measurable corridor geometry."
+        )
+    residual = geom.difference(unary_union(covered))
+    # Any uncovered polygon area beyond numerical floating-point noise rejects partial coverage.
+    if residual.area > fp_eps:
+        raise GeometryValidationError(
+            "Explicit corridor spine covers only part of the corridor polygon; supply a full-length spine or split into non-overlapping corridor segments."
+        )
 
 
 def _sample_distances(
@@ -526,9 +709,13 @@ def _evaluate_r04(
             continue
         try:
             spine = _corridor_spine(corridor, geom)
-            if not geom.covers(spine):
-                raise GeometryValidationError("corridor spine leaves its polygon")
-        except (GeometryValidationError, ValueError):
+            _validate_corridor_spine_coverage(geom, spine, geometry_config)
+        except (GeometryValidationError, ValueError) as exc:
+            reason = (
+                str(exc)
+                if isinstance(exc, GeometryValidationError) and str(exc)
+                else "Corridor shape needs a complete spine covering the corridor to measure clearance."
+            )
             f = _finding(
                 layout,
                 f"CORRIDOR_CLEARANCE:{corridor.id}",
@@ -537,7 +724,7 @@ def _evaluate_r04(
                 [corridor.id],
                 None,
                 min_width,
-                "Corridor shape needs an explicit spine to measure clearance.",
+                reason,
                 evidence_geometry=[
                     FindingEvidenceGeometry(
                         role="corridor_geometry",

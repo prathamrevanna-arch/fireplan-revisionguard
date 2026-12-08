@@ -17,30 +17,165 @@ export interface ProjectSetupModalProps {
 
 type ReviewMode = "single" | "compare";
 
+const VALID_SOURCE_UNITS = new Set(["mm", "cm", "m", "ft", "in", "UNKNOWN"]);
+const VALID_UNIT_STATUSES = new Set(["DECLARED", "CONFIRMED_IN_PREFLIGHT", "UNRESOLVED"]);
+const VALID_ELEMENT_TYPES = new Set([
+  "wall",
+  "room",
+  "corridor",
+  "door",
+  "furniture",
+  "equipment",
+  "exit",
+  "exit_route",
+]);
+const VALID_GEOMETRY_KINDS = new Set(["point", "linestring", "polygon"]);
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function hasValidTransform(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const transform = value as Record<string, unknown>;
+  return (
+    isFiniteNumber(transform.scale_factor_to_m) &&
+    Array.isArray(transform.origin_offset_m) &&
+    transform.origin_offset_m.length === 2 &&
+    transform.origin_offset_m.every(isFiniteNumber) &&
+    isFiniteNumber(transform.rotation_deg) &&
+    typeof transform.is_mirrored === "boolean"
+  );
+}
+
+function isPoint2D(value: unknown): value is [number, number] {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    isFiniteNumber(value[0]) &&
+    isFiniteNumber(value[1])
+  );
+}
+
+function validateGeometrySpec(geometry: unknown, elementId: string): string | null {
+  if (!geometry || typeof geometry !== "object" || Array.isArray(geometry)) {
+    return `Element "${elementId}" is missing a valid geometry object.`;
+  }
+  const geom = geometry as Record<string, unknown>;
+  const extraKeys = Object.keys(geom).filter((key) => key !== "kind" && key !== "coordinates");
+  if (extraKeys.length > 0) {
+    return `Element "${elementId}" geometry contains unsupported extra field(s): ${extraKeys.join(", ")}.`;
+  }
+  if (typeof geom.kind !== "string" || !VALID_GEOMETRY_KINDS.has(geom.kind)) {
+    return `Element "${elementId}" has unsupported geometry kind (expected point, linestring, or polygon).`;
+  }
+  const coords = geom.coordinates;
+  if (geom.kind === "point") {
+    if (!isPoint2D(coords)) {
+      return `Element "${elementId}" point geometry must use finite numeric [x, y] coordinates.`;
+    }
+    return null;
+  }
+  if (geom.kind === "linestring") {
+    if (!Array.isArray(coords) || coords.length < 2 || !coords.every(isPoint2D)) {
+      return `Element "${elementId}" linestring geometry must contain at least two finite numeric [x, y] points.`;
+    }
+    return null;
+  }
+  if (!Array.isArray(coords) || coords.length === 0) {
+    return `Element "${elementId}" polygon geometry must contain at least one coordinate ring.`;
+  }
+  for (const ring of coords) {
+    if (!Array.isArray(ring) || ring.length < 4 || !ring.every(isPoint2D)) {
+      return `Element "${elementId}" polygon rings must contain at least four finite numeric [x, y] points.`;
+    }
+    const first = ring[0];
+    const last = ring[ring.length - 1];
+    if (first[0] !== last[0] || first[1] !== last[1]) {
+      return `Element "${elementId}" polygon rings must be closed (first point must equal last point).`;
+    }
+  }
+  return null;
+}
+
+function validateElements(value: unknown): { missing: boolean; detail: string | null } {
+  if (!Array.isArray(value)) {
+    return { missing: true, detail: null };
+  }
+  const seenIds = new Set<string>();
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return { missing: true, detail: null };
+    }
+    const el = item as Record<string, unknown>;
+    if (typeof el.id !== "string" || !el.id.trim()) {
+      return { missing: true, detail: null };
+    }
+    const trimmedId = el.id.trim();
+    if (seenIds.has(trimmedId)) {
+      return { missing: false, detail: `Duplicate element ID "${trimmedId}" in LayoutDocument elements.` };
+    }
+    seenIds.add(trimmedId);
+    if (typeof el.type !== "string" || !VALID_ELEMENT_TYPES.has(el.type)) {
+      return {
+        missing: false,
+        detail: `Element "${trimmedId}" has unsupported type "${String(el.type)}". Supported types: wall, room, corridor, door, furniture, equipment, exit, exit_route.`,
+      };
+    }
+    const geomError = validateGeometrySpec(el.geometry, trimmedId);
+    if (geomError) {
+      return { missing: false, detail: geomError };
+    }
+  }
+  return { missing: false, detail: null };
+}
+
 function validateLayoutJson(parsed: unknown): string | null {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return "The file must contain a JSON object.";
+    return "The file must contain a SafeRev LayoutDocument JSON object.";
   }
   const doc = parsed as Record<string, unknown>;
+  if (typeof doc.units === "string" && doc.units.trim() && doc.units !== "m") {
+    return `Unsupported normalized units "${doc.units}": SafeRev LayoutDocument JSON requires normalized metric units ("m").`;
+  }
   const missing: string[] = [];
   if (typeof doc.layout_version_id !== "string" || !doc.layout_version_id.trim()) {
     missing.push("layout_version_id");
   }
-  if (typeof doc.units !== "string" || !doc.units.trim()) {
+  if (doc.units !== "m") {
     missing.push("units");
   }
   if (
     !Array.isArray(doc.bounds) ||
     doc.bounds.length !== 4 ||
-    doc.bounds.some((value) => typeof value !== "number" || !Number.isFinite(value))
+    doc.bounds.some((value) => !isFiniteNumber(value)) ||
+    doc.bounds[0] >= doc.bounds[2] ||
+    doc.bounds[1] >= doc.bounds[3]
   ) {
     missing.push("bounds");
   }
-  if (!Array.isArray(doc.elements)) {
+  if (typeof doc.source_units !== "string" || !VALID_SOURCE_UNITS.has(doc.source_units)) {
+    missing.push("source_units");
+  }
+  if (
+    typeof doc.unit_resolution_status !== "string" ||
+    !VALID_UNIT_STATUSES.has(doc.unit_resolution_status)
+  ) {
+    missing.push("unit_resolution_status");
+  }
+  if (!hasValidTransform(doc.transform)) {
+    missing.push("transform");
+  }
+  const elementsCheck = validateElements(doc.elements);
+  if (elementsCheck.missing) {
     missing.push("elements");
   }
   if (missing.length > 0) {
-    return `Incomplete floor plan document: missing or invalid ${missing.join(", ")}.`;
+    return `Incomplete SafeRev LayoutDocument JSON: missing or invalid ${missing.join(", ")}. Arbitrary JSON schemas and DXF files are not supported.`;
+  }
+  if (elementsCheck.detail) {
+    return elementsCheck.detail;
   }
   return null;
 }
@@ -144,8 +279,8 @@ export function ProjectSetupModal({
             <h2>Create a plan review</h2>
             <p className="rg-muted-note">
               {mode === "single"
-                ? "Upload one JSON floor plan to run safety checks."
-                : "Add two saved plan files to compare an earlier layout with the current one."}
+                ? "Upload one SafeRev LayoutDocument JSON file for the five scoped checks (R01, R02, R03, R04, R07). Branching T/Y corridors must be split into non-overlapping mapped corridor segments or supplied with a complete spine; otherwise R04 may be INDETERMINATE. Arbitrary JSON schemas, DXF files, and deferred rules (R05, R06, R08, R09, R10) are not supported."
+                : "Upload two SafeRev LayoutDocument JSON files to compare an earlier and current layout. Branching T/Y corridors must be split into non-overlapping mapped corridor segments or supplied with a complete spine; otherwise R04 may be INDETERMINATE. Arbitrary JSON schemas, DXF files, and deferred rules (R05, R06, R08, R09, R10) are not supported."}
             </p>
           </div>
           <button
@@ -254,7 +389,7 @@ export function ProjectSetupModal({
                 <span>
                   {singleLayout
                     ? `Current plan ready (${singleLayout.layout_version_id})`
-                    : "Choose floor plan (.json)"}
+                    : "Choose LayoutDocument (.json)"}
                 </span>
                 <input
                   type="file"
@@ -266,7 +401,7 @@ export function ProjectSetupModal({
           ) : (
             <div className="rg-upload-grid">
               <label className="dxf-file-button">
-                <span>{layoutA ? "Earlier plan ready" : "Choose earlier plan (.json)"}</span>
+                <span>{layoutA ? "Earlier plan ready" : "Choose earlier LayoutDocument (.json)"}</span>
                 <input
                   type="file"
                   accept=".json,application/json"
@@ -274,7 +409,7 @@ export function ProjectSetupModal({
                 />
               </label>
               <label className="dxf-file-button">
-                <span>{layoutB ? "Current plan ready" : "Choose current plan (.json)"}</span>
+                <span>{layoutB ? "Current plan ready" : "Choose current LayoutDocument (.json)"}</span>
                 <input
                   type="file"
                   accept=".json,application/json"

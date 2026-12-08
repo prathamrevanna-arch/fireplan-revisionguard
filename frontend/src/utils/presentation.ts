@@ -12,9 +12,10 @@ const PREFIX_LABELS: Record<string, string> = {
 };
 
 export function elementLabel(id: string | null | undefined, fallback = "Plan item"): string {
-  if (!id) return fallback;
-  const match = id.match(/^(DOOR|CORR|ROOM|EXIT|ROUTE|FURN|EQUIP|WALL)-0*(\d+)$/i);
-  if (!match) return fallback;
+  const trimmed = id?.trim();
+  if (!trimmed) return fallback;
+  const match = trimmed.match(/^(DOOR|CORR|ROOM|EXIT|ROUTE|FURN|EQUIP|WALL)-0*(\d+)$/i);
+  if (!match) return trimmed;
   const prefix = match[1].toUpperCase();
   return `${PREFIX_LABELS[prefix] ?? fallback} ${Number(match[2])}`;
 }
@@ -82,24 +83,30 @@ export function findingCopy(finding: RuleFinding): string {
     ? finding.finding_key.split(":").at(-1) ?? finding.affected_elements.at(-1)
     : finding.affected_elements[0];
   const item = elementLabel(itemId, "This area");
-  if (finding.rule_id === "CORRIDOR_CLEARANCE") {
+  if (finding.rule_id === "CORRIDOR_CLEARANCE" && finding.measured_value !== null) {
     return `${item}: the narrowest clear point is ${formatMeters(finding.measured_value)} m. It needs at least ${formatMeters(finding.required_value)} m.`;
   }
-  if (finding.rule_id === "EXIT_OBSTRUCTION") {
+  if (finding.rule_id === "EXIT_OBSTRUCTION" && finding.measured_value !== null) {
     const distance = formatMeters(finding.measured_value);
     const required = formatMeters(finding.required_value);
     return finding.measured_value === 0
       ? `${item} is touching the route to an exit. Move it until there is clear space.`
       : `${item} is ${distance} m from the route to an exit. It needs to be more than ${required} m away.`;
   }
-  if (finding.rule_id === "EXIT_REACHABILITY") {
+  if (finding.rule_id === "EXIT_REACHABILITY" && (finding.status === "PASS" || finding.status === "FAIL")) {
     return finding.status === "PASS"
       ? `${item} has a connected path to an exit.`
       : `${item} does not have a connected path to an exit.`;
   }
+  if (finding.rule_id === "R01" || finding.rule_id === "R02") {
+    return finding.explanation.replace(
+      /\b(?:DOOR|CORR|ROOM|EXIT|ROUTE|FURN|EQUIP|WALL)-\d+\b/gi,
+      (id) => elementLabel(id),
+    );
+  }
   return finding.explanation
     .replace(/\b(?:DOOR|CORR|ROOM|EXIT|ROUTE|FURN|EQUIP|WALL)-\d+\b/gi, (id) => elementLabel(id))
-    .replace(/\b[A-Z][A-Z0-9_]{2,}\b/g, "this check");
+    .replace(/\b(?:CORRIDOR_CLEARANCE|EXIT_OBSTRUCTION|EXIT_REACHABILITY|UNITS_VALIDATION|GEOMETRY_VALIDATION)\b/g, "this check");
 }
 
 export function formatMeters(value: number | null | undefined): string {
@@ -116,7 +123,10 @@ export function findingKeyLabel(key: string): string {
     EXIT_OBSTRUCTION: "Exit route obstruction",
     EXIT_REACHABILITY: "Room exit access",
   } as Record<string, string>)[rule] ?? "Safety check";
-  const targets = parts.map((part) => elementLabel(part)).filter((label) => label !== "Plan item");
+  if (rule === "UNITS_VALIDATION" || rule === "GEOMETRY_VALIDATION") {
+    return title;
+  }
+  const targets = parts.map((part) => elementLabel(part, "")).filter(Boolean);
   return targets.length ? `${title} · ${targets.join(", ")}` : title;
 }
 

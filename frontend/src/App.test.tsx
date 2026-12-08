@@ -217,7 +217,7 @@ describe("App conditional page intro", () => {
     const file = new File([JSON.stringify(singlePlan)], "single.json", {
       type: "application/json",
     });
-    fireEvent.change(screen.getByLabelText(/Choose floor plan/i), {
+    fireEvent.change(screen.getByLabelText(/Choose LayoutDocument/i), {
       target: { files: [file] },
     });
 
@@ -266,10 +266,10 @@ describe("App conditional page intro", () => {
       "b.json",
       { type: "application/json" }
     );
-    fireEvent.change(screen.getByLabelText(/Choose earlier plan/i), {
+    fireEvent.change(screen.getByLabelText(/Choose earlier LayoutDocument/i), {
       target: { files: [fileA] },
     });
-    fireEvent.change(screen.getByLabelText(/Choose current plan/i), {
+    fireEvent.change(screen.getByLabelText(/Choose current LayoutDocument/i), {
       target: { files: [fileB] },
     });
 
@@ -417,7 +417,7 @@ describe("App conditional page intro", () => {
     const file = new File([JSON.stringify(singlePlan)], "single.json", {
       type: "application/json",
     });
-    fireEvent.change(screen.getByLabelText(/Choose floor plan/i), {
+    fireEvent.change(screen.getByLabelText(/Choose LayoutDocument/i), {
       target: { files: [file] },
     });
     await waitFor(() => {

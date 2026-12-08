@@ -6,9 +6,7 @@ import type {
   ApprovalRecord,
   DemoScenario,
   DiffEntry,
-  GeometrySpec,
   LayoutDocument,
-  LayoutElement,
   ProfileVersion,
   RevisionDiff,
   RuleFinding,
@@ -41,28 +39,6 @@ function preparedFixture(source: LayoutDocument, label: "A" | "B", versionId: st
   };
 }
 
-function translateGeometry(geometry: GeometrySpec, dx: number, dy: number): GeometrySpec {
-  if (geometry.kind === "point") {
-    return { kind: "point", coordinates: [geometry.coordinates[0] + dx, geometry.coordinates[1] + dy] };
-  }
-  if (geometry.kind === "linestring") {
-    return { kind: "linestring", coordinates: geometry.coordinates.map(([x, y]) => [x + dx, y + dy]) };
-  }
-  return {
-    kind: "polygon",
-    coordinates: geometry.coordinates.map((ring) => ring.map(([x, y]) => [x + dx, y + dy])),
-  };
-}
-
-function sampleProposal(layout: LayoutDocument): LayoutElement[] {
-  const cabinet = layout.elements.find((element) => element.id === "FURN-012");
-  if (!cabinet) return [];
-  return [{
-    ...cabinet,
-    geometry: translateGeometry(cabinet.geometry, 3.4, 0),
-  }];
-}
-
 function toApiError(caught: unknown): ApiError {
   if (caught instanceof ApiError) return new ApiError(caught.status, readableError(caught.detail), caught.retryable);
   return new ApiError(0, readableError(caught instanceof Error ? caught.message : "The request could not be completed."), true);
@@ -77,7 +53,6 @@ export default function App() {
   const [findings, setFindings] = useState<RuleFinding[]>([]);
   const [selectedChange, setSelectedChange] = useState<DiffEntry | null>(null);
   const [selectedFinding, setSelectedFinding] = useState<RuleFinding | null>(null);
-  const [showSampleProposal, setShowSampleProposal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -190,7 +165,6 @@ export default function App() {
         setFindings(checkResponse.findings);
         selectDefaultFinding(checkResponse.findings);
         setSelectedChange(null);
-        setShowSampleProposal(false);
         setMessage(
           `“${detail.title}” is ready. We found ${diffResponse.changes.length} changes and checked ${checkResponse.findings.length} safety items.`
         );
@@ -210,7 +184,6 @@ export default function App() {
         setFindings(assessed.findings);
         selectDefaultFinding(assessed.findings);
         setSelectedChange(null);
-        setShowSampleProposal(false);
         setMessage(
           `“${detail.title}” is ready for single-plan review. ${assessed.findings.length} safety checks were evaluated.`
         );
@@ -282,7 +255,6 @@ export default function App() {
       setFindings(nextFindings);
       selectDefaultFinding(nextFindings);
       setSelectedChange(null);
-      setShowSampleProposal(false);
       setSetupOpen(false);
       setMessage(
         uploadedA
@@ -386,9 +358,7 @@ export default function App() {
 
   const proposedOverlay = activeProposalAction && layoutB
     ? buildProposedOverlay(layoutB, activeProposalAction, activeVerification?.working_copy ?? null)
-    : layoutB && showSampleProposal
-      ? sampleProposal(layoutB)
-      : [];
+    : [];
 
   const currentApproval = activeVerification
     ? approvalByVerification[activeVerification.verification_id] ?? null
@@ -524,7 +494,6 @@ export default function App() {
                   selectedChange={selectedChange}
                   onSelectChange={handleSelectChange}
                 />
-                {!activeProposalAction && <label className="sample-overlay-toggle"><input type="checkbox" checked={showSampleProposal} onChange={(event) => setShowSampleProposal(event.target.checked)} /><span className="toggle-track" /><span>Preview an example furniture move <small>This preview is illustrative only.</small></span></label>}
               </div>
               {layoutA && revisionDiff && (
                 <DiffList diff={revisionDiff} selectedChange={selectedChange} onSelectChange={handleSelectChange} />

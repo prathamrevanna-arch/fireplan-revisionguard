@@ -69,6 +69,8 @@ Open the local URL printed by Vite, click **Get started**, and choose one of the
 - **`c03-single-plan`** (single-plan flow on `fixtures/layouts/c03_vB.json`)
 - **`c03-ab-revision`** (A/B revision comparison between `fixtures/layouts/c03_vA.json` and `fixtures/layouts/c03_vB.json`, plus full five-rule assessment on proposed B)
 
+To upload custom plans via **Upload JSON plans**, files must match SafeRev's canonical `LayoutDocument` JSON schema (`layout_version_id`, `units: "m"`, `source_units`, `unit_resolution_status`, `transform`, ordered `bounds`, and valid `elements` with closed meter-based coordinates). Non-rectangular corridors require a complete `properties.spine`; branching T/Y corridors must be split into non-overlapping mapped corridor segments or supplied with a complete supported spine, otherwise `R04` may return `INDETERMINATE`. Arbitrary JSON schemas and DXF imports are **not** supported (`422` / schema error), and only the five enabled demo rules (`R01`, `R02`, `R03`, `R04`, `R07`) are evaluated (`R05`, `R06`, `R08`, `R09`, `R10` remain deferred).
+
 ### Architecture & authority boundaries
 
 - **Deterministic core owns validity and status:** Geometry validation, unit/scale checks (`R01`), shape validity (`R02`), egress graph checks (`R03`, `R04`, `R07`), verification (`RESOLVED` / `PARTIALLY_RESOLVED` / `UNRESOLVED` / `REGRESSION` / `INDETERMINATE`), and revision diff impact traces are assigned exclusively by Python backend code.
@@ -154,5 +156,6 @@ Measurements below reflect only verified offline facts; human manual-baseline ti
 ### Limitations & deferred post-demo capabilities
 
 - All curated scenarios (`fixtures/layouts/c03_vA.json`, `fixtures/layouts/c03_vB.json`) use synthetic coordinates and unverified illustrative thresholds (`ILLUSTRATIVE_UNVERIFIED`); results are not validated against any real building or adopted building code.
+- Branching T/Y corridors must be split into non-overlapping mapped `corridor` segments or supplied with a complete supported `properties.spine`; otherwise `R04` may return `INDETERMINATE`.
 - Rules `R05`, `R06`, `R08`, `R09`, and `R10` are deferred and excluded from all denominators, profile runs, and UI counts.
 - DXF drawing import (`fixtures/layouts/dxf_sample_mm.dxf` and `/layouts/dxf/{inspect,import}` backend routes) is **deferred post-demo** and inaccessible from the demo UI.
