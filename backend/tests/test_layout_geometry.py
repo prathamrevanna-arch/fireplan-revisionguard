@@ -190,7 +190,10 @@ def test_layout_upload_returns_422_for_repair_that_splits_geometry(
         }
     )
     with pytest.raises(HTTPException) as error:
-        upload_layout(project["project_id"], LayoutUpload(layout=layout))
+        upload_layout(
+            project["project_id"],
+            LayoutUpload(version_label="B", layout_document=layout),
+        )
     assert error.value.status_code == 422
 
 

@@ -84,4 +84,16 @@ describe("FloorPlanViewer", () => {
     expect(currentPaths[1]).toHaveAttribute("stroke", "#a34f4b");
     expect(container.querySelector('[aria-label="Safety issue locations"] circle')).toBeInTheDocument();
   });
+
+  it("renders single-plan mode without an earlier plan layer or legend", () => {
+    const item = element("CAB-1", 3);
+    const { container, queryByText, getAllByText } = render(
+      <FloorPlanViewer layoutB={layout("b", "B", item)} />,
+    );
+
+    expect(container.querySelector('[aria-label="Earlier plan"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Current plan"] path')).toBeInTheDocument();
+    expect(queryByText("Earlier plan")).toBeNull();
+    expect(getAllByText("Current plan").length).toBeGreaterThanOrEqual(1);
+  });
 });

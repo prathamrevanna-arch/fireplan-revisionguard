@@ -25,10 +25,13 @@ def _seed_project_with_c03(client: TestClient) -> tuple[str, str, LayoutDocument
     layout_b_raw = (FIXTURES / "c03_vB.json").read_text(encoding="utf-8-sig")
     layout_b = LayoutDocument.model_validate_json(layout_b_raw)
 
-    assert client.post(f"/api/v1/projects/{project_id}/layouts", json={"layout": layout_a}).status_code == 201
     assert client.post(
         f"/api/v1/projects/{project_id}/layouts",
-        json={"layout": layout_b.model_dump(mode="json")},
+        json={"version_label": "A", "layout_document": layout_a},
+    ).status_code == 201
+    assert client.post(
+        f"/api/v1/projects/{project_id}/layouts",
+        json={"version_label": "B", "layout_document": layout_b.model_dump(mode="json")},
     ).status_code == 201
 
     finding = RuleFinding(
@@ -200,7 +203,10 @@ def test_three_iteration_cap_invalid_proposal_and_terminal_quota_error(isolated_
         (FIXTURES / "c03_vB.json").read_text(encoding="utf-8-sig")
     )
     layout_b.layout_version_id = "fixture-c03-b-2"
-    client.post(f"/api/v1/projects/{proj2}/layouts", json={"layout": layout_b.model_dump(mode="json")})
+    client.post(
+        f"/api/v1/projects/{proj2}/layouts",
+        json={"version_label": "B", "layout_document": layout_b.model_dump(mode="json")},
+    )
     f2_id = str(uuid5(NAMESPACE_URL, "c03-obstruction-2"))
     f2 = RuleFinding(
         finding_id=uuid5(NAMESPACE_URL, "c03-obstruction-2"),

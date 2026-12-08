@@ -35,7 +35,8 @@ class ProjectCreate(BaseModel):
 
 
 class LayoutUpload(BaseModel):
-    layout: LayoutDocument
+    version_label: Literal["A", "B"]
+    layout_document: LayoutDocument
 
 
 class DxfImportRequest(BaseModel):
@@ -112,14 +113,17 @@ def upload_layout(project_id: str, payload: LayoutUpload):
             is None
         ):
             raise HTTPException(404, "Project not found")
-    try:
-        normalized, warnings = validate_geometry(payload.layout)
-    except (GeometryValidationError, ValueError) as exc:
-        raise HTTPException(422, detail=str(exc)) from exc
-    if normalized.version_label == "WORKING_COPY":
+    if payload.layout_document.version_label == "WORKING_COPY":
         raise HTTPException(
             422, "Working copies cannot be uploaded as immutable versions"
         )
+    layout_doc = payload.layout_document.model_copy(
+        update={"version_label": payload.version_label}
+    )
+    try:
+        normalized, warnings = validate_geometry(layout_doc)
+    except (GeometryValidationError, ValueError) as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
     try:
         with connect() as db:
             db.execute(

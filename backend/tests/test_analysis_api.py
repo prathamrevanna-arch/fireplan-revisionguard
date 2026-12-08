@@ -32,11 +32,12 @@ def project(tmp_path, monkeypatch):
     return create_project(ProjectCreate(name="api-test"))["project_id"]
 
 
-def _upload(project_id: str, filename: str) -> dict:
+def _upload(project_id: str, filename: str, version_label: str | None = None) -> dict:
     layout = LayoutDocument.model_validate_json(
         (ROOT / "fixtures/layouts" / filename).read_text(encoding="utf-8-sig")
     )
-    return upload_layout(project_id, LayoutUpload(layout=layout))
+    label = version_label or ("A" if layout.version_label == "A" else "B")
+    return upload_layout(project_id, LayoutUpload(version_label=label, layout_document=layout))
 
 
 def test_upload_compare_check_and_findings_round_trip(project):
@@ -72,8 +73,18 @@ def test_layout_versions_are_immutable_and_duplicate_ids_conflict(project):
         (ROOT / "fixtures/layouts/c03_vA.json").read_text(encoding="utf-8-sig")
     )
     with pytest.raises(HTTPException) as error:
-        upload_layout(project, LayoutUpload(layout=layout))
+        upload_layout(project, LayoutUpload(version_label="A", layout_document=layout))
     assert error.value.status_code == 409
+
+
+def test_single_plan_upload_and_check_without_compare(project):
+    saved_b = _upload(project, "c03_vB.json", version_label="B")
+    assert saved_b["version_label"] == "B"
+
+    checked = check_project(project, CheckRequest(layout_version_id=saved_b["layout_version_id"]))
+    assert checked["status"] == "COMPLETE"
+    assert checked["layout_version_id"] == saved_b["layout_version_id"]
+    assert any(f["status"] == "FAIL" for f in checked["findings"])
 
 
 def test_missing_project_returns_404(project):

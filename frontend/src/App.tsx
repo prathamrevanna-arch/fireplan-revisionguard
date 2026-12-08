@@ -196,8 +196,12 @@ export default function App() {
     setApprovalByVerification({});
     try {
       const created = await apiClient.createProject(name, ruleConfig);
-      if (uploadedA) await apiClient.uploadLayout(created.project_id, uploadedA);
-      if (uploadedB) await apiClient.uploadLayout(created.project_id, uploadedB);
+      if (uploadedA) {
+        await apiClient.uploadLayout(created.project_id, uploadedA, "A");
+      }
+      if (uploadedB) {
+        await apiClient.uploadLayout(created.project_id, uploadedB, "B");
+      }
       let nextDiff: RevisionDiff | null = null;
       let nextFindings: RuleFinding[] = [];
       if (uploadedA && uploadedB) {
@@ -222,8 +226,13 @@ export default function App() {
       selectDefaultFinding(nextFindings);
       setSelectedChange(null);
       setShowSampleProposal(false);
+      setImportedDxfProjectId("");
       setSetupOpen(false);
-      setMessage(`“${name}” is ready. ${nextFindings.length} safety checks are available.`);
+      setMessage(
+        uploadedA
+          ? `“${name}” is ready. ${nextFindings.length} safety checks are available.`
+          : `“${name}” is ready for single-plan review. ${nextFindings.length} safety checks are available.`
+      );
     } catch (caught) {
       setError(readableError(caught instanceof Error ? caught.message : "Could not create the review."));
     } finally {
@@ -431,8 +440,19 @@ export default function App() {
         </header>
 
         <section className="page-intro">
-          <div><p className="eyebrow">PLAN REVIEW</p><h1>See what changed.<br /><em>Know what needs attention.</em></h1>
-            <p className="intro-copy">Compare two floor plans, inspect safety checks, and review suggested fixes in one place.</p>
+          <div><p className="eyebrow">PLAN REVIEW</p>
+            <h1>
+              {layoutB && !(layoutA && revisionDiff) ? (
+                <>Inspect your plan.<br /><em>Know what needs attention.</em></>
+              ) : (
+                <>See what changed.<br /><em>Know what needs attention.</em></>
+              )}
+            </h1>
+            <p className="intro-copy">
+              {layoutB && !(layoutA && revisionDiff)
+                ? "Inspect one floor plan, review safety checks, and evaluate suggested fixes in one place."
+                : "Compare two floor plans, inspect safety checks, and review suggested fixes in one place."}
+            </p>
           </div>
           {layoutB && <div className="review-summary"><span className="summary-mark">{findings.filter((finding) => finding.status === "FAIL").length ? "!" : "✓"}</span><div><strong>{findings.filter((finding) => finding.status === "FAIL").length ? `${findings.filter((finding) => finding.status === "FAIL").length} safety ${findings.filter((finding) => finding.status === "FAIL").length === 1 ? "issue needs" : "issues need"} attention` : "All safety checks clear"}</strong><span>Current plan · {findings.length} checks run</span></div></div>}
         </section>
@@ -441,15 +461,38 @@ export default function App() {
 
         {importOpen && <section className="import-drawer"><div className="drawer-heading"><div><p className="eyebrow">ADD A FLOOR PLAN</p><h2>Import a drawing</h2></div><button className="icon-button" type="button" aria-label="Close import panel" onClick={() => setImportOpen(false)}>×</button></div><DxfImportPanel onImported={showImportedDxf} /></section>}
 
-        {layoutA && layoutB && revisionDiff ? (
+        {layoutB ? (
           <>
-            <section className="review-grid" aria-label="Plan comparison">
+            <section
+              className="review-grid"
+              aria-label={layoutA && revisionDiff ? "Plan comparison" : "Plan review"}
+            >
               <div className="drawing-column">
-                <div className="section-heading"><div><p className="eyebrow">DRAWING CANVAS</p><h2>Plan comparison</h2></div><span className="version-pair"><span>EARLIER</span><b>→</b><span>CURRENT</span></span></div>
-                <FloorPlanViewer layoutA={layoutA} layoutB={layoutB} diff={revisionDiff} findings={activeVerification ? activeVerification.after_findings : findings} proposedOverlay={proposedOverlay} selectedChange={selectedChange} onSelectChange={handleSelectChange} />
+                <div className="section-heading">
+                  <div>
+                    <p className="eyebrow">DRAWING CANVAS</p>
+                    <h2>{layoutA && revisionDiff ? "Plan comparison" : "Floor plan"}</h2>
+                  </div>
+                  {layoutA && revisionDiff ? (
+                    <span className="version-pair"><span>EARLIER</span><b>→</b><span>CURRENT</span></span>
+                  ) : (
+                    <span className="version-pair"><span>CURRENT PLAN</span></span>
+                  )}
+                </div>
+                <FloorPlanViewer
+                  layoutA={layoutA}
+                  layoutB={layoutB}
+                  diff={revisionDiff}
+                  findings={activeVerification ? activeVerification.after_findings : findings}
+                  proposedOverlay={proposedOverlay}
+                  selectedChange={selectedChange}
+                  onSelectChange={handleSelectChange}
+                />
                 {!activeProposal && <label className="sample-overlay-toggle"><input type="checkbox" checked={showSampleProposal} onChange={(event) => setShowSampleProposal(event.target.checked)} /><span className="toggle-track" /><span>Preview an example furniture move <small>This preview is illustrative only.</small></span></label>}
               </div>
-              <DiffList diff={revisionDiff} selectedChange={selectedChange} onSelectChange={handleSelectChange} />
+              {layoutA && revisionDiff && (
+                <DiffList diff={revisionDiff} selectedChange={selectedChange} onSelectChange={handleSelectChange} />
+              )}
             </section>
 
             <div className="review-lower-grid">
@@ -478,7 +521,11 @@ export default function App() {
       <ProjectSetupModal
         open={setupOpen}
         loading={busy}
-        onClose={() => setSetupOpen(false)}
+        submitError={error || null}
+        onClose={() => {
+          setSetupOpen(false);
+          setError("");
+        }}
         onCreateAndUpload={handleCreateCustomProject}
       />
 

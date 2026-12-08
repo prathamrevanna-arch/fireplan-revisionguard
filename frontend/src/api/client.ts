@@ -155,12 +155,20 @@ export const apiClient = {
     return requestJson<ProjectSummary>(`/projects/${encodeURIComponent(projectId)}`);
   },
 
-  uploadLayout(projectId: string, layout: LayoutDocument): Promise<LayoutUploadResponse> {
+  uploadLayout(
+    projectId: string,
+    layoutDocument: LayoutDocument,
+    versionLabel?: "A" | "B"
+  ): Promise<LayoutUploadResponse> {
+    const label = versionLabel ?? (layoutDocument.version_label === "A" ? "A" : "B");
     return requestJson<LayoutUploadResponse>(
       `/projects/${encodeURIComponent(projectId)}/layouts`,
       {
         method: "POST",
-        body: JSON.stringify({ layout }),
+        body: JSON.stringify({
+          version_label: label,
+          layout_document: layoutDocument,
+        }),
       }
     );
   },

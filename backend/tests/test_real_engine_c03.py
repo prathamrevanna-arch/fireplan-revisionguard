@@ -215,11 +215,12 @@ def test_api_route_with_real_engine(isolated_env):
     layout_b = LayoutDocument.model_validate_json(layout_b_raw)
 
     assert client.post(
-        f"/api/v1/projects/{project_id}/layouts", json={"layout": layout_a}
+        f"/api/v1/projects/{project_id}/layouts",
+        json={"version_label": "A", "layout_document": layout_a},
     ).status_code == 201
     assert client.post(
         f"/api/v1/projects/{project_id}/layouts",
-        json={"layout": layout_b.model_dump(mode="json")},
+        json={"version_label": "B", "layout_document": layout_b.model_dump(mode="json")},
     ).status_code == 201
 
     # Seed finding
