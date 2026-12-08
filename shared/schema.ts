@@ -227,6 +227,29 @@ export interface ProposalVerificationResponse {
   after_assessment: AssessmentResult | null;
 }
 
+export type DemoScenarioFlow = "single_plan" | "ab_revision";
+
+export interface DemoScenario {
+  scenario_id: string;
+  title: string;
+  description: string;
+  purpose: string;
+  supported_flow: DemoScenarioFlow;
+  profile_version_id: string;
+  enabled_rule_ids: string[];
+  deferred_rule_ids: string[];
+  layout_a_version_id: string | null;
+  layout_b_version_id: string;
+  plan_labels: VersionLabel[];
+  limitations: string;
+  fixture_files: string[];
+}
+
+export interface DemoScenarioDetail extends DemoScenario {
+  layout_a: LayoutDocument | null;
+  layout_b: LayoutDocument;
+}
+
 export interface AgnesRunResponse {
   run_id: string;
   profile_version_id: string;

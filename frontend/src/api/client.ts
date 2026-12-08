@@ -5,6 +5,8 @@ import type {
   ApprovalRecord,
   AssessmentOutcome,
   AssessmentResult,
+  DemoScenario,
+  DemoScenarioDetail,
   LayoutDocument,
   ProfileVersion,
   ProposalAction,
@@ -16,7 +18,13 @@ import type {
   VerificationResult,
 } from "@shared/schema";
 
-export type { AgnesRunAttempt, AgnesRunResponse, ProposalVerificationResponse };
+export type {
+  AgnesRunAttempt,
+  AgnesRunResponse,
+  DemoScenario,
+  DemoScenarioDetail,
+  ProposalVerificationResponse,
+};
 
 export class ApiError extends Error {
   readonly status: number;
@@ -159,6 +167,16 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 export const apiClient = {
   getProfiles(): Promise<ProfileVersion[]> {
     return requestJson<ProfileVersion[]>("/profiles");
+  },
+
+  getScenarios(): Promise<DemoScenario[]> {
+    return requestJson<DemoScenario[]>("/demo/scenarios");
+  },
+
+  getScenario(scenarioId: string): Promise<DemoScenarioDetail> {
+    return requestJson<DemoScenarioDetail>(
+      `/demo/scenarios/${encodeURIComponent(scenarioId)}`
+    );
   },
 
   createProject(name: string, profileVersionId: string): Promise<ProjectSummary> {

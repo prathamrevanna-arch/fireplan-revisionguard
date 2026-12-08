@@ -1,11 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import c03VersionA from "@fixtures/c03_vA.json";
-import c03VersionB from "@fixtures/c03_vB.json";
 import type {
   AgnesRunResponse,
   ApprovalDecision,
   ApprovalRecord,
+  DemoScenario,
   DiffEntry,
   GeometrySpec,
   LayoutDocument,
@@ -29,44 +28,12 @@ import { VerificationView } from "./components/VerificationView";
 import { buildProposedOverlay } from "./utils/proposalPreview";
 import { findingCopy, findingTitle, readableError } from "./utils/presentation";
 
-interface ProjectCreated {
-  project_id: string;
-}
-
-interface CheckResponse {
-  status: "COMPLETE" | "INDETERMINATE";
-  layout_version_id: string;
-  profile_version_id?: string;
-  findings: RuleFinding[];
-  warnings: string[];
-}
-
-const C03_SCENARIO = {
-  scenario_id: "c03",
-  title: "Sample plan review",
-  profile_version_id: "saferev-demo-illustrative-v1",
-} as const;
-
-async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api/v1${path}`, {
-    method: body === undefined ? "GET" : "POST",
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const message = await response.json().catch(() => null) as { detail?: string } | null;
-    throw new Error(readableError(message?.detail ?? `Request failed (${response.status}).`));
-  }
-  return response.json() as Promise<T>;
-}
-
-function preparedFixture(source: unknown, label: "A" | "B", versionId: string): LayoutDocument {
-  const fixture = source as LayoutDocument;
+function preparedFixture(source: LayoutDocument, label: "A" | "B", versionId: string): LayoutDocument {
   return {
-    ...fixture,
+    ...source,
     layout_version_id: versionId,
     version_label: label,
-    elements: fixture.elements.map((element) => ({
+    elements: source.elements.map((element) => ({
       ...element,
       properties: element.properties ?? {},
       source_ref: element.source_ref ?? { format: "json", confidence: 1 },
@@ -125,6 +92,10 @@ export default function App() {
   const [availableProfiles, setAvailableProfiles] = useState<ProfileVersion[]>([]);
   const [activeProfile, setActiveProfile] = useState<ProfileVersion | null>(null);
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
+  const [scenarios, setScenarios] = useState<DemoScenario[]>([]);
+  const [scenariosLoading, setScenariosLoading] = useState(false);
+  const [scenariosError, setScenariosError] = useState<string | null>(null);
+  const [activeScenario, setActiveScenario] = useState<DemoScenario | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [report, setReport] = useState<ProjectReportResponse | null>(null);
 
@@ -134,6 +105,31 @@ export default function App() {
     setAvailableProfiles(loaded);
     return loaded;
   }
+
+  async function ensureScenariosLoaded(): Promise<DemoScenario[]> {
+    if (scenarios.length > 0) return scenarios;
+    setScenariosLoading(true);
+    setScenariosError(null);
+    try {
+      const loaded = await apiClient.getScenarios();
+      setScenarios(loaded);
+      return loaded;
+    } catch (caught) {
+      const msg = readableError(
+        caught instanceof Error ? caught.message : "Could not load demo scenarios."
+      );
+      setScenariosError(msg);
+      throw caught;
+    } finally {
+      setScenariosLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (showHome) return;
+    void ensureScenariosLoaded().catch(() => []);
+    void ensureProfilesLoaded().catch(() => []);
+  }, [showHome]);
 
   function resetVerificationState() {
     setActiveRun(null);
@@ -145,55 +141,87 @@ export default function App() {
     setSelectedFinding(firstFail);
   }
 
-  async function loadC03() {
+  async function loadScenario(scenario: DemoScenario) {
     setBusy(true);
     setError("");
-    setMessage("Loading the sample plans…");
+    setMessage(`Loading “${scenario.title}”…`);
     resetVerificationState();
     setApprovalByVerification({});
     try {
-      const runId = crypto.randomUUID();
-      const nextA = preparedFixture(c03VersionA, "A", `viewer-${runId}-A`);
-      const nextB = preparedFixture(c03VersionB, "B", `viewer-${runId}-B`);
-      const project = await api<ProjectCreated>("/projects", {
-        name: "Sample plan review",
-        profile_version_id: C03_SCENARIO.profile_version_id,
-      });
-      await api(`/projects/${project.project_id}/layouts`, {
-        version_label: "A",
-        layout_document: nextA,
-      });
-      await api(`/projects/${project.project_id}/layouts`, {
-        version_label: "B",
-        layout_document: nextB,
-      });
-      const [diffResponse, checkResponse] = await Promise.all([
-        api<RevisionDiff>(`/projects/${project.project_id}/compare`, {
-          layout_a_version_id: nextA.layout_version_id,
-          layout_b_version_id: nextB.layout_version_id,
-        }),
-        api<CheckResponse>(`/projects/${project.project_id}/check`, {
-          layout_version_id: nextB.layout_version_id,
-          profile_version_id: C03_SCENARIO.profile_version_id,
-        }),
+      const [detail, loadedProfiles] = await Promise.all([
+        apiClient.getScenario(scenario.scenario_id),
+        ensureProfilesLoaded(),
       ]);
-      const loadedProfiles = await ensureProfilesLoaded().catch(() => []);
       const matchedProfile =
-        loadedProfiles.find((p) => p.profile_version_id === C03_SCENARIO.profile_version_id) ?? null;
-      setProjectId(project.project_id);
-      setActiveProfile(matchedProfile);
-      setActiveProfileId(C03_SCENARIO.profile_version_id);
-      setLayoutA(nextA);
-      setLayoutB(nextB);
-      setRevisionDiff(diffResponse);
-      setFindings(checkResponse.findings);
-      selectDefaultFinding(checkResponse.findings);
-      setSelectedChange(null);
-      setShowSampleProposal(false);
-      setMessage(`Sample plans are ready. We found ${diffResponse.changes.length} changes and checked ${checkResponse.findings.length} safety items.`);
+        loadedProfiles.find((p) => p.profile_version_id === detail.profile_version_id) ?? null;
+      if (!matchedProfile) {
+        throw new Error(`Scenario profile "${detail.profile_version_id}" is unavailable.`);
+      }
+      const created = await apiClient.createProject(detail.title, matchedProfile.profile_version_id);
+      const runId = crypto.randomUUID();
+      const nextB = preparedFixture(detail.layout_b, "B", `viewer-${runId}-B`);
+
+      if (detail.supported_flow === "ab_revision") {
+        if (!detail.layout_a) {
+          throw new Error(`Scenario "${detail.scenario_id}" requires an earlier A plan.`);
+        }
+        const nextA = preparedFixture(detail.layout_a, "A", `viewer-${runId}-A`);
+        await apiClient.uploadLayout(created.project_id, nextA, "A");
+        await apiClient.uploadLayout(created.project_id, nextB, "B");
+        const [diffResponse, checkResponse] = await Promise.all([
+          apiClient.compareProject(
+            created.project_id,
+            nextA.layout_version_id,
+            nextB.layout_version_id
+          ),
+          apiClient.checkProject(
+            created.project_id,
+            nextB.layout_version_id,
+            matchedProfile.profile_version_id
+          ),
+        ]);
+        setProjectId(created.project_id);
+        setActiveScenario(detail);
+        setActiveProfile(matchedProfile);
+        setActiveProfileId(matchedProfile.profile_version_id);
+        setLayoutA(nextA);
+        setLayoutB(nextB);
+        setRevisionDiff(diffResponse);
+        setFindings(checkResponse.findings);
+        selectDefaultFinding(checkResponse.findings);
+        setSelectedChange(null);
+        setShowSampleProposal(false);
+        setMessage(
+          `“${detail.title}” is ready. We found ${diffResponse.changes.length} changes and checked ${checkResponse.findings.length} safety items.`
+        );
+      } else {
+        await apiClient.uploadLayout(created.project_id, nextB, "B");
+        const assessed = await apiClient.runAnalysis(
+          nextB.layout_version_id,
+          matchedProfile.profile_version_id
+        );
+        setProjectId(created.project_id);
+        setActiveScenario(detail);
+        setActiveProfile(matchedProfile);
+        setActiveProfileId(matchedProfile.profile_version_id);
+        setLayoutA(null);
+        setLayoutB(nextB);
+        setRevisionDiff(null);
+        setFindings(assessed.findings);
+        selectDefaultFinding(assessed.findings);
+        setSelectedChange(null);
+        setShowSampleProposal(false);
+        setMessage(
+          `“${detail.title}” is ready for single-plan review. ${assessed.findings.length} safety checks were evaluated.`
+        );
+      }
     } catch (caught) {
-      setError(readableError(caught instanceof Error ? caught.message : "The sample plan check could not be completed."));
-      setMessage("The sample plans could not load. Check that the app server is running, then try again.");
+      setError(
+        readableError(
+          caught instanceof Error ? caught.message : "The selected scenario could not be loaded."
+        )
+      );
+      setMessage("The scenario could not load. Check that the backend is running, then try again.");
     } finally {
       setBusy(false);
     }
@@ -245,6 +273,7 @@ export default function App() {
         nextFindings = assessed.findings;
       }
       setProjectId(created.project_id);
+      setActiveScenario(null);
       setActiveProfile(selectedProfile);
       setActiveProfileId(selectedProfile.profile_version_id);
       setLayoutA(uploadedA);
@@ -371,7 +400,11 @@ export default function App() {
         onGetStarted={() => setShowHome(false)}
         onTrySample={() => {
           setShowHome(false);
-          void loadC03();
+          setLayoutA(null);
+          setLayoutB(null);
+          setRevisionDiff(null);
+          setFindings([]);
+          setActiveScenario(null);
         }}
       />
     );
@@ -390,7 +423,10 @@ export default function App() {
 
       <main className="workspace-main">
         <header className="workspace-topbar">
-          <div className="topbar-context"><span className="context-kicker">CURRENT REVIEW</span><strong>{layoutB ? "Plan review" : "New plan review"}</strong></div>
+          <div className="topbar-context">
+            <span className="context-kicker">CURRENT REVIEW</span>
+            <strong>{activeScenario ? activeScenario.title : layoutB ? "Plan review" : "Demo scenarios"}</strong>
+          </div>
           <div className="topbar-actions">
             <button
               className="button button-quiet"
@@ -405,7 +441,22 @@ export default function App() {
             >
               Create project
             </button>
-            <button className="button button-primary" type="button" onClick={loadC03} disabled={busy}>{busy ? "Loading…" : "Load sample plans"}</button>
+            <button
+              className="button button-primary"
+              type="button"
+              onClick={() => {
+                setLayoutA(null);
+                setLayoutB(null);
+                setRevisionDiff(null);
+                setFindings([]);
+                setActiveScenario(null);
+                setMessage("");
+                void ensureScenariosLoaded().catch(() => []);
+              }}
+              disabled={busy}
+            >
+              Demo scenarios
+            </button>
           </div>
         </header>
 
@@ -436,7 +487,7 @@ export default function App() {
                 <span>
                   Current plan · {findings.length} checks run
                   {activeProfileId && (
-                    <> · Profile: {activeProfile?.name ?? activeProfileId} ({activeProfile?.verification_status ?? "ILLUSTRATIVE_UNVERIFIED"})</>
+                    <> · Profile: {activeProfile?.name ?? activeProfileId} ({activeProfile?.verification_status ?? "ILLUSTRATIVE_UNVERIFIED"}) · Enabled: {(activeProfile?.enabled_rule_ids ?? ["R01", "R02", "R03", "R04", "R07"]).join(", ")} · Deferred: R05, R06, R08, R09, R10</>
                   )}
                 </span>
               </div>
@@ -515,8 +566,64 @@ export default function App() {
             </div>
           </>
         ) : (
-          <section className="welcome-workspace">
-            <div className="welcome-copy"><p className="eyebrow">START A REVIEW</p><h2>Bring the two plans<br />into the same view.</h2><p>Load the sample to explore the review, or create a project with your own JSON plans. (DXF import is deferred post-demo.)</p><div className="welcome-actions"><button className="button button-primary" type="button" onClick={loadC03} disabled={busy}>{busy ? "Loading sample…" : "Open the sample review"}</button><button className="button button-quiet" type="button" onClick={() => { void ensureProfilesLoaded().catch(() => []); setSetupOpen(true); }}>Upload JSON plans</button></div></div>
+          <section className="welcome-workspace" aria-label="Curated demo scenarios">
+            <div className="welcome-copy">
+              <p className="eyebrow">CURATED DEMO SCENARIOS</p>
+              <h2>Choose a synthetic plan<br />scenario to inspect.</h2>
+              <p>
+                Select a curated scenario below or upload your own JSON plan. DXF import is deferred post-demo.
+              </p>
+
+              {scenariosLoading && <p className="rg-muted-note">Loading demo scenarios…</p>}
+              {scenariosError && (
+                <div role="alert" className="rg-alert rg-alert-error">
+                  <div className="rg-alert-title">Could not load demo scenarios</div>
+                  <p>{scenariosError}</p>
+                </div>
+              )}
+
+              {scenarios.length > 0 && (
+                <div className="rg-scenario-list" aria-label="Scenario chooser">
+                  {scenarios.map((scenario) => (
+                    <article key={scenario.scenario_id} className="rg-subcard">
+                      <div className="rg-row-between">
+                        <strong>{scenario.title}</strong>
+                        <span className="rg-mono-meta">
+                          {scenario.supported_flow === "single_plan" ? "Single-plan flow" : "A/B revision flow"} · Plans {scenario.plan_labels.join(" → ")}
+                        </span>
+                      </div>
+                      <p className="rg-body-copy">{scenario.description}</p>
+                      <p className="rg-muted-note"><strong>Purpose:</strong> {scenario.purpose}</p>
+                      <p className="rg-mono-meta">
+                        Profile: {scenario.profile_version_id} · Enabled: {scenario.enabled_rule_ids.join(", ")} · Deferred: {scenario.deferred_rule_ids.join(", ")}
+                      </p>
+                      <p className="rg-muted-note"><strong>Limitations:</strong> {scenario.limitations}</p>
+                      <button
+                        className="button button-primary"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void loadScenario(scenario)}
+                      >
+                        Run {scenario.title}
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              )}
+
+              <div className="welcome-actions">
+                <button
+                  className="button button-quiet"
+                  type="button"
+                  onClick={() => {
+                    void ensureProfilesLoaded().catch(() => []);
+                    setSetupOpen(true);
+                  }}
+                >
+                  Upload JSON plans
+                </button>
+              </div>
+            </div>
             <div className="welcome-graphic" aria-hidden="true"><div className="graphic-plan plan-one"><i /><i /><i /><i /></div><div className="graphic-plan plan-two"><i /><i /><i /></div><span className="graphic-route" /></div>
           </section>
         )}

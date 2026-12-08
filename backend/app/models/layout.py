@@ -27,6 +27,7 @@ AssessmentOutcome = Literal[
     "REVIEW_REQUIRED_WARNINGS",
     "NO_VIOLATIONS_IN_EVALUATED_CHECKS",
 ]
+DemoScenarioFlow = Literal["single_plan", "ab_revision"]
 
 
 class GeometrySpec(BaseModel):
@@ -281,4 +282,27 @@ class LayoutDocument(BaseModel):
         if len(ids) != len(set(ids)):
             raise ValueError("element IDs must be unique within a layout")
         return self
+
+
+class DemoScenario(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    purpose: str = Field(min_length=1)
+    supported_flow: DemoScenarioFlow
+    profile_version_id: str = Field(min_length=1)
+    enabled_rule_ids: list[str]
+    deferred_rule_ids: list[str]
+    layout_a_version_id: str | None
+    layout_b_version_id: str = Field(min_length=1)
+    plan_labels: list[VersionLabel]
+    limitations: str = Field(min_length=1)
+    fixture_files: list[str]
+
+
+class DemoScenarioDetail(DemoScenario):
+    layout_a: LayoutDocument | None
+    layout_b: LayoutDocument
 

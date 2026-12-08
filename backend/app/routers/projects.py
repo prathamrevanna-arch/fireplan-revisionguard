@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import math
 import sqlite3
 import uuid
@@ -14,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from backend.app.db import connect
 from backend.app.engine.geometry import GeometryValidationError, validate_geometry
 from backend.app.engine.profiles import get_demo_profile, list_demo_profiles
+from backend.app.engine.scenarios import get_demo_scenario, list_demo_scenarios
 from backend.app.importers.dxf_importer import (
     MAX_DXF_BYTES,
     DxfImportError,
@@ -26,10 +26,11 @@ from backend.app.importers.dxf_importer import (
     stage_dxf,
 )
 from backend.app.models.layout import (
+    DemoScenario,
+    DemoScenarioDetail,
     ElementType,
     LayoutDocument,
     ProfileVersion,
-    RuleConfig,
 )
 
 router = APIRouter()
@@ -74,6 +75,25 @@ class DxfImportRequest(BaseModel):
 @router.get("/profiles", response_model=list[ProfileVersion])
 def get_profiles() -> list[ProfileVersion]:
     return list_demo_profiles()
+
+
+@router.get("/demo/scenarios", response_model=list[DemoScenario])
+def get_demo_scenarios() -> list[DemoScenario]:
+    try:
+        return list_demo_scenarios()
+    except Exception as exc:
+        raise HTTPException(500, detail=f"Failed to load demo scenarios: {exc}") from exc
+
+
+@router.get("/demo/scenarios/{scenario_id}", response_model=DemoScenarioDetail)
+def get_demo_scenario_detail(scenario_id: str) -> DemoScenarioDetail:
+    try:
+        detail = get_demo_scenario(scenario_id)
+    except Exception as exc:
+        raise HTTPException(500, detail=f"Failed to load demo scenario: {exc}") from exc
+    if detail is None:
+        raise HTTPException(404, detail=f"Unknown scenario_id: {scenario_id}")
+    return detail
 
 
 @router.post("/projects", status_code=201)

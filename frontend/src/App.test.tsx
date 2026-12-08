@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LayoutDocument } from "@shared/schema";
+import type { DemoScenario, DemoScenarioDetail, LayoutDocument } from "@shared/schema";
 import App from "./App";
 import { apiClient } from "./api/client";
 
@@ -11,6 +11,8 @@ vi.mock("./api/client", async () => {
     apiClient: {
       ...actual.apiClient,
       getProfiles: vi.fn(),
+      getScenarios: vi.fn(),
+      getScenario: vi.fn(),
       createProject: vi.fn(),
       uploadLayout: vi.fn(),
       compareProject: vi.fn(),
@@ -50,9 +52,55 @@ const singlePlan: LayoutDocument = {
   warnings: [],
 };
 
+const scenarioCatalog: DemoScenario[] = [
+  {
+    scenario_id: "c03-single-plan",
+    title: "Single-plan baseline review",
+    description: "Check one current floor plan.",
+    purpose: "Demonstrate single-plan checks.",
+    supported_flow: "single_plan",
+    profile_version_id: "saferev-demo-illustrative-v1",
+    enabled_rule_ids: ["R01", "R02", "R03", "R04", "R07"],
+    deferred_rule_ids: ["R05", "R06", "R08", "R09", "R10"],
+    layout_a_version_id: null,
+    layout_b_version_id: "fixture-c03-b",
+    plan_labels: ["B"],
+    limitations: "Synthetic plan only; R05, R06, R08, R09, R10 and DXF import are deferred.",
+    fixture_files: ["fixtures/layouts/c03_vB.json"],
+  },
+  {
+    scenario_id: "c03-ab-revision",
+    title: "A/B revision comparison review",
+    description: "Compare earlier plan A against proposed plan B.",
+    purpose: "Demonstrate A/B revision comparison.",
+    supported_flow: "ab_revision",
+    profile_version_id: "saferev-demo-illustrative-v1",
+    enabled_rule_ids: ["R01", "R02", "R03", "R04", "R07"],
+    deferred_rule_ids: ["R05", "R06", "R08", "R09", "R10"],
+    layout_a_version_id: "fixture-c03-a",
+    layout_b_version_id: "fixture-c03-b",
+    plan_labels: ["A", "B"],
+    limitations: "Synthetic pair only; R05, R06, R08, R09, R10 and DXF import are deferred.",
+    fixture_files: ["fixtures/layouts/c03_vA.json", "fixtures/layouts/c03_vB.json"],
+  },
+];
+
 describe("App conditional page intro", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(apiClient.getScenarios).mockResolvedValue(scenarioCatalog);
+    vi.mocked(apiClient.getScenario).mockImplementation(async (scenarioId: string): Promise<DemoScenarioDetail> => {
+      const base = scenarioCatalog.find((s) => s.scenario_id === scenarioId);
+      if (!base) throw new Error(`Unknown scenario ${scenarioId}`);
+      return {
+        ...base,
+        layout_a:
+          base.supported_flow === "ab_revision"
+            ? { ...singlePlan, layout_version_id: "fixture-c03-a", version_label: "A" }
+            : null,
+        layout_b: { ...singlePlan, layout_version_id: "fixture-c03-b", version_label: "B" },
+      };
+    });
     vi.mocked(apiClient.createProject).mockResolvedValue({
       project_id: "proj-1",
       name: "Floor plan review",
@@ -403,6 +451,49 @@ describe("App conditional page intro", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Approve$/i }));
     await waitFor(() => {
       expect(apiClient.approveVerification).toHaveBeenCalledWith("ver-2", "APPROVED", "");
+    });
+  });
+
+  it("loads curated scenarios from endpoint and preserves single-plan vs A/B flows", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /Get started/i }));
+
+    await waitFor(() => {
+      expect(apiClient.getScenarios).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: /Run Single-plan baseline review/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Run A\/B revision comparison review/i })).toBeInTheDocument();
+    });
+
+    // Single-plan scenario must not call compareProject
+    fireEvent.click(screen.getByRole("button", { name: /Run Single-plan baseline review/i }));
+    await waitFor(() => {
+      expect(apiClient.getScenario).toHaveBeenCalledWith("c03-single-plan");
+      expect(apiClient.runAnalysis).toHaveBeenCalledWith(
+        expect.any(String),
+        "saferev-demo-illustrative-v1"
+      );
+    });
+    expect(apiClient.compareProject).not.toHaveBeenCalled();
+    expect(apiClient.createProject).toHaveBeenCalledWith(
+      "Single-plan baseline review",
+      "saferev-demo-illustrative-v1"
+    );
+
+    // Return to scenario chooser and run A/B revision scenario
+    vi.clearAllMocks();
+    fireEvent.click(screen.getByRole("button", { name: /Demo scenarios/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Run A\/B revision comparison review/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Run A\/B revision comparison review/i }));
+    await waitFor(() => {
+      expect(apiClient.getScenario).toHaveBeenCalledWith("c03-ab-revision");
+      expect(apiClient.compareProject).toHaveBeenCalledTimes(1);
+      expect(apiClient.checkProject).toHaveBeenCalledWith(
+        "proj-1",
+        expect.any(String),
+        "saferev-demo-illustrative-v1"
+      );
     });
   });
 });
