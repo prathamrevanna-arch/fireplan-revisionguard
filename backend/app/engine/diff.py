@@ -39,9 +39,21 @@ def _relative_size_change(a: BaseGeometry, b: BaseGeometry) -> float:
 def _classify_pair(a: _Item, b: _Item, confidence: float, matched_by: str) -> DiffEntry:
     delta = _hausdorff(a.geometry, b.geometry)
     size_change = _relative_size_change(a.geometry, b.geometry)
-    if a.element.type == b.element.type and a.element.geometry.kind == b.element.geometry.kind and delta <= UNCHANGED_TOLERANCE_M:
+    properties_changed = a.element.properties.model_dump(mode="json") != b.element.properties.model_dump(mode="json")
+    if (
+        a.element.type == b.element.type
+        and a.element.geometry.kind == b.element.geometry.kind
+        and delta <= UNCHANGED_TOLERANCE_M
+        and not properties_changed
+    ):
         status, reason = "UNCHANGED", f"Matched by {matched_by}; geometry differs by at most {UNCHANGED_TOLERANCE_M:.2f} m."
-    elif a.element.type == b.element.type and size_change < 0.05:
+    elif properties_changed and delta <= UNCHANGED_TOLERANCE_M and a.element.type == b.element.type:
+        status, reason = "MODIFIED", f"Matched by {matched_by}; mapped properties changed."
+    elif (
+        a.element.type == b.element.type
+        and a.element.geometry.kind == b.element.geometry.kind
+        and size_change < 0.05
+    ):
         status, reason = "RELOCATED", f"Matched by {matched_by}; position changed while area/length changed by less than 5%."
     else:
         status, reason = "MODIFIED", f"Matched by {matched_by}; geometry, type, or size changed materially."

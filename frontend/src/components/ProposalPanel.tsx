@@ -1,37 +1,34 @@
-import type { RuleFinding } from "@shared/schema";
-import type { ApiError, ProposeResponse, VerifyResponse } from "../api/client";
+import type { AgnesRunResponse, ProposalAction, RuleFinding } from "@shared/schema";
+import type { ApiError } from "../api/client";
 import { StatusBadge } from "./StatusBadge";
-import { elementLabel, findingCopy, findingTitle, readableError } from "../utils/presentation";
+import { elementLabel, findingCopy, findingKeyLabel, findingTitle, readableError } from "../utils/presentation";
 
 export interface ProposalPanelProps {
   selectedFinding: RuleFinding | null;
-  activeProposal: ProposeResponse | null;
-  activeVerification: VerifyResponse | null;
-  proposeLoading: boolean;
-  verifyLoading: boolean;
-  rejectedProposal: boolean;
+  objective: string;
+  activeRun: AgnesRunResponse | null;
+  runLoading: boolean;
   error: ApiError | null;
-  onRequestProposal: () => void;
-  onVerifyProposal: () => void;
+  onObjectiveChange: (value: string) => void;
+  onRunAgnes: () => void;
+  onRunSeededDemo?: () => void;
+  showSeededRegressionDemo?: boolean;
   onClearError: () => void;
 }
 
-function formatActionParams(proposal: ProposeResponse["proposal"]): string {
+function formatActionParams(proposal: ProposalAction): string {
   switch (proposal.action) {
-    case "move_element":
-      {
-        const dx = proposal.dx ?? 0;
-        const dy = proposal.dy ?? 0;
-        const directions = [
-          Math.abs(dx) > 1e-4 ? `${Math.abs(dx).toFixed(2)} m ${dx > 0 ? "right" : "left"}` : "",
-          Math.abs(dy) > 1e-4 ? `${Math.abs(dy).toFixed(2)} m ${dy > 0 ? "up" : "down"}` : "",
-        ].filter(Boolean);
-        return `Move it ${directions.join(" and ") || "a small distance"}`;
-      }
+    case "move_element": {
+      const dx = proposal.dx ?? 0;
+      const dy = proposal.dy ?? 0;
+      const directions = [
+        Math.abs(dx) > 1e-4 ? `${Math.abs(dx).toFixed(2)} m ${dx > 0 ? "right" : "left"}` : "",
+        Math.abs(dy) > 1e-4 ? `${Math.abs(dy).toFixed(2)} m ${dy > 0 ? "up" : "down"}` : "",
+      ].filter(Boolean);
+      return `Move it ${directions.join(" and ") || "a small distance"}`;
+    }
     case "rotate_element":
       return `Turn it ${(proposal.angle_deg ?? 0).toFixed(1)}°`;
-    case "widen_opening":
-      return `Set the opening to ${((proposal.target_width_m ?? 0)).toFixed(2)} m wide`;
     case "remove_element":
       return "Remove this movable item";
     case "flag_for_manual_redesign":
@@ -39,59 +36,87 @@ function formatActionParams(proposal: ProposeResponse["proposal"]): string {
   }
 }
 
-function actionLabel(action: ProposeResponse["proposal"]["action"]): string {
-  const labels: Record<ProposeResponse["proposal"]["action"], string> = {
+function actionLabel(action: ProposalAction["action"]): string {
+  const labels: Record<ProposalAction["action"], string> = {
     move_element: "Move an item",
     rotate_element: "Turn an item",
-    widen_opening: "Widen an opening",
     remove_element: "Remove an item",
     flag_for_manual_redesign: "Designer review needed",
   };
   return labels[action];
 }
 
+function attemptStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    RESOLVED: "Issue cleared",
+    PARTIALLY_RESOLVED: "Improved, but still needs attention",
+    UNRESOLVED: "Issue remains",
+    REGRESSION: "Created a new issue",
+    INDETERMINATE: "Could not confirm the result",
+    INVALID_PROPOSAL: "Suggestion could not be used",
+    MANUAL_REDESIGN_REQUIRED: "Designer review needed",
+    PROVIDER_ERROR: "Agnes could not respond",
+  };
+  return labels[status] ?? "Needs review";
+}
+
+function readableAttemptFeedback(feedback: string): string {
+  const prefix = "New failing finding(s) introduced:";
+  if (feedback.startsWith(prefix)) {
+    return `This suggestion introduced a new issue: ${findingKeyLabel(feedback.slice(prefix.length).trim())}.`;
+  }
+  return readableError(feedback);
+}
+
+function readableStopReason(reason: string): string {
+  const prefix = "MANUAL_REDESIGN_REQUIRED:";
+  if (reason.startsWith(prefix)) {
+    return `A designer should review this plan. ${reason.slice(prefix.length).trim()}`;
+  }
+  return readableError(reason);
+}
+
 export function ProposalPanel({
   selectedFinding,
-  activeProposal,
-  activeVerification,
-  proposeLoading,
-  verifyLoading,
-  rejectedProposal,
+  objective,
+  activeRun,
+  runLoading,
   error,
-  onRequestProposal,
-  onVerifyProposal,
+  onObjectiveChange,
+  onRunAgnes,
+  onRunSeededDemo,
+  showSeededRegressionDemo = false,
   onClearError,
 }: ProposalPanelProps) {
-  const isVerifiedForActive =
-    activeProposal !== null &&
-    activeVerification !== null &&
-    activeVerification.proposal_id === activeProposal.proposal_id;
+  const bestCandidate = activeRun?.result ?? null;
+  const bestProposal = bestCandidate?.proposal ?? null;
+  const lastProposal =
+    bestProposal ??
+    [...(activeRun?.attempts ?? [])].reverse().find((a) => a.proposal !== null)?.proposal ??
+    null;
   const isManualRedesign =
-    activeProposal?.proposal.action === "flag_for_manual_redesign";
-  const targetAlreadyResolved =
-    isVerifiedForActive && activeVerification?.verification.status === "RESOLVED";
-  const proposalNeedsVerification =
-    activeProposal !== null && !isVerifiedForActive && !isManualRedesign && !rejectedProposal;
-  const iterationLimitReached =
-    (activeProposal !== null && activeProposal.iteration >= 3) ||
-    (activeVerification !== null && activeVerification.iteration >= 3);
+    activeRun?.stop_reason?.includes("MANUAL_REDESIGN_REQUIRED") ||
+    lastProposal?.action === "flag_for_manual_redesign";
+  const targetAlreadyResolved = bestCandidate?.verification.status === "RESOLVED";
 
   return (
     <section className="rg-panel" aria-label="Suggested change">
       <div className="rg-panel-header">
         <div>
-          <p className="eyebrow">AI-ASSISTED OPTION</p>
-          <h2>Ask for a fix</h2>
+          <p className="eyebrow">AGNES SUGGESTION</p>
+          <h2>Ask Agnes for a verified fix</h2>
         </div>
-        {activeProposal && (
-          <span className="rg-mono-meta">Suggestion {activeProposal.iteration} of 3</span>
+        {activeRun && (
+          <span className="rg-mono-meta">
+            Suggestions tried: {activeRun.attempts.length} of 3
+          </span>
         )}
       </div>
 
       <div className="rg-panel-body">
         {!selectedFinding ? (
           <p className="rg-muted-note">
-            Choose a safety issue first. We’ll ask the AI for a possible change, then check it separately.
+            Select a safety issue. Agnes suggests a change, then SafeRev checks whether it helps without creating another issue.
           </p>
         ) : (
           <>
@@ -103,11 +128,20 @@ export function ProposalPanel({
               <p className="rg-body-copy">{findingCopy(selectedFinding)}</p>
             </div>
 
+            <label className="dxf-field">
+              <span>Review objective</span>
+              <input
+                type="text"
+                aria-label="Review objective"
+                value={objective}
+                onChange={(e) => onObjectiveChange(e.target.value)}
+                placeholder="What would you like Agnes to change?"
+              />
+            </label>
+
             {error && (
               <div role="alert" className="rg-alert rg-alert-error">
-                <div className="rg-alert-title">
-                  We couldn’t get a suggestion
-                </div>
+                <div className="rg-alert-title">We couldn’t run Agnes</div>
                 <p>{readableError(error.detail)}</p>
                 <div className="rg-alert-actions">
                   {error.retryable && (
@@ -116,7 +150,7 @@ export function ProposalPanel({
                       className="secondary-button"
                       onClick={() => {
                         onClearError();
-                        onRequestProposal();
+                        onRunAgnes();
                       }}
                     >
                       Retry
@@ -132,91 +166,95 @@ export function ProposalPanel({
             <button
               type="button"
               className="primary-button rg-full-width"
-              disabled={
-                proposeLoading ||
-                verifyLoading ||
-                iterationLimitReached ||
-                proposalNeedsVerification ||
-                targetAlreadyResolved
-              }
-              onClick={onRequestProposal}
+              disabled={runLoading || targetAlreadyResolved || selectedFinding.status !== "FAIL" || !objective.trim()}
+              onClick={onRunAgnes}
             >
-              {iterationLimitReached
-                ? "Three suggestions tried"
-                : proposeLoading
-                ? "Getting a suggestion…"
-                : rejectedProposal
-                ? "Ask for a safer suggestion"
-                : proposalNeedsVerification
-                ? "Verify this proposal before revising"
+              {runLoading
+                ? "Asking Agnes and checking the plan…"
                 : targetAlreadyResolved
                 ? "Issue cleared"
-                : activeProposal
-                ? "Ask for another suggestion"
-                : "Suggest a fix"}
+                : selectedFinding.status !== "FAIL"
+                ? "Choose an issue that needs attention"
+                : !objective.trim()
+                ? "Describe the change you want"
+                : activeRun
+                ? "Run Agnes again"
+                : "Ask Agnes and check the suggestion"}
             </button>
 
-            {activeProposal && (
-              <div className={isVerifiedForActive ? "rg-subcard" : "rg-ai-unverified"}>
+            {showSeededRegressionDemo &&
+              selectedFinding.finding_key === "CORRIDOR_CLEARANCE:CORR-A" && (
+                <button
+                  type="button"
+                  className="secondary-button rg-full-width"
+                  disabled={runLoading}
+                  onClick={onRunSeededDemo}
+                >
+                  See how one fix can create another issue
+                </button>
+              )}
+
+            {activeRun?.stop_reason && !bestCandidate && (
+              <div role="status" className="rg-alert rg-alert-warn">
+                <div className="rg-alert-title">
+                  {isManualRedesign ? "This needs a designer" : "Agnes couldn’t suggest a suitable change"}
+                </div>
+                <p>{readableStopReason(activeRun.stop_reason)}</p>
+              </div>
+            )}
+
+            {bestCandidate && bestProposal && (
+              <div className="rg-subcard">
+                {activeRun?.seeded_demo && (
+                  <p className="rg-muted-note"><strong>Prepared example:</strong> this shows how one change can fix an issue but create another. It is not a live Agnes suggestion.</p>
+                )}
                 <div className="rg-row-between">
-                  {!isVerifiedForActive ? (
-                    <StatusBadge status="AI_UNVERIFIED" />
-                  ) : (
-                    <span className="rg-mono-meta">Checked against the rules</span>
-                  )}
-                  <span className="rg-mono-meta">
-            AI suggestion · check before approval
-                  </span>
+                  <StatusBadge status={bestCandidate.verification.status} />
                 </div>
 
                 <dl className="rg-kv-list">
                   <div>
                     <dt>Suggested change</dt>
-                    <dd>{actionLabel(activeProposal.proposal.action)}</dd>
+                    <dd>{actionLabel(bestProposal.action)}</dd>
                   </div>
                   <div>
                     <dt>Plan item</dt>
-                    <dd>{elementLabel(activeProposal.proposal.element_id)}</dd>
+                    <dd>{elementLabel(bestProposal.element_id)}</dd>
                   </div>
                   <div>
                     <dt>Parameters</dt>
-                    <dd>{formatActionParams(activeProposal.proposal)}</dd>
+                    <dd>{formatActionParams(bestProposal)}</dd>
                   </div>
                 </dl>
 
-                {activeProposal.proposal.reason && (
+                {bestProposal.reason && (
                   <p className="rg-body-copy">
-                      <strong>Why this may help:</strong> {activeProposal.proposal.reason.replace(/\b(?:DOOR|CORR|ROOM|EXIT|ROUTE|FURN|EQUIP|WALL)-\d+\b/gi, (id) => elementLabel(id))}
+                    <strong>Why this may help:</strong>{" "}
+                    {bestProposal.reason.replace(/\b(?:DOOR|CORR|ROOM|EXIT|ROUTE|FURN|EQUIP|WALL)-\d+\b/gi, (id) =>
+                      elementLabel(id)
+                    )}
                   </p>
                 )}
+              </div>
+            )}
 
-                {isManualRedesign && (
-                  <div role="status" className="rg-alert rg-alert-warn">
-                    <div className="rg-alert-title">This needs a designer</div>
-                    <p>
-                      The AI could not suggest a change the safety checks can apply. Ask again or update the plan yourself.
-                    </p>
-                  </div>
-                )}
-
-                {rejectedProposal && (
-                  <p className="rg-muted-note">
-                    This suggestion was rejected and was not applied. Request a safer one below.
-                  </p>
-                )}
-
-                {!isVerifiedForActive && !isManualRedesign && !rejectedProposal && (
-                  <button
-                    type="button"
-                    className="rg-verify-button rg-full-width"
-                    disabled={verifyLoading || proposeLoading}
-                    onClick={onVerifyProposal}
-                  >
-                      {verifyLoading
-                      ? "Checking the change…"
-                      : "Check this suggestion"}
-                  </button>
-                )}
+            {activeRun && activeRun.attempts.length > 0 && (
+              <div className="rg-history">
+                <p className="eyebrow">Suggestion history</p>
+                <ul className="rg-history-list">
+                  {activeRun.attempts.map((attempt) => (
+                    <li key={attempt.attempt_number} className="rg-subcard">
+                      <div className="rg-row-between">
+                        <span className="rg-mono-key">Suggestion {attempt.attempt_number} of 3</span>
+                        <span className="rg-mono-meta">{attemptStatusLabel(attempt.status)}</span>
+                      </div>
+                      {attempt.feedback && <p className="rg-body-copy">{readableAttemptFeedback(attempt.feedback)}</p>}
+                      {attempt.after_assessment === null && (
+                        <p className="rg-muted-note">SafeRev could not check this suggestion. Your original plan was not changed.</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </>

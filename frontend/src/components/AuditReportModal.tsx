@@ -18,6 +18,14 @@ function readableDate(value: string): string {
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
 }
 
+const IMPACT_RULE_LABEL: Record<string, string> = {
+  R01: "Units and plan bounds",
+  R02: "Plan geometry",
+  R03: "Exit reachability",
+  R04: "Corridor clearance",
+  R07: "Exit-route obstruction",
+};
+
 export function AuditReportModal({ report, onClose }: AuditReportModalProps) {
   if (!report) return null;
 
@@ -36,13 +44,18 @@ export function AuditReportModal({ report, onClose }: AuditReportModalProps) {
           <div className="rg-subcard">
             <dl className="rg-kv-list">
               <div><dt>Plans compared</dt><dd>{report.layout_a_version_id ? "Earlier plan" : "Earlier plan not available"} · {report.layout_b_version_id ? "Current plan" : "Current plan not available"}</dd></div>
-              <div>
-                <dt>Demo safety settings</dt>
-                <dd>
-                  Corridors need {formatMeters(report.rule_config.min_corridor_clearance_m)} m clear width; doors need {formatMeters(report.rule_config.min_door_width_m)} m width; keep more than {formatMeters(report.rule_config.exit_route_buffer_m)} m clear around exit routes.
-                </dd>
-              </div>
-              <div><dt>Compliance note</dt><dd>These example settings do not certify code compliance.</dd></div>
+              {report.profile_version_id && (
+                <div><dt>Check settings</dt><dd>SafeRev demonstration settings</dd></div>
+              )}
+              {report.rule_config && (
+                <div>
+                  <dt>Example settings</dt>
+                  <dd>
+                    Plan extent {formatMeters(report.rule_config.min_plan_extent_m)}–{formatMeters(report.rule_config.max_plan_extent_m)} m; corridors need {formatMeters(report.rule_config.min_corridor_clearance_m)} m clear width; keep more than {formatMeters(report.rule_config.exit_route_buffer_m)} m clear around exit routes.
+                  </dd>
+                </div>
+              )}
+              <div><dt>Important</dt><dd>These example settings are not official requirements and do not certify that a building is safe.</dd></div>
             </dl>
           </div>
 
@@ -54,6 +67,26 @@ export function AuditReportModal({ report, onClose }: AuditReportModalProps) {
                   <li key={finding.finding_id} className="rg-history-item">
                     <span><strong>{findingTitle(finding)}</strong><br />{findingCopy(finding)}</span>
                     <StatusBadge status={finding.status} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div>
+            <h3>Plan revisions ({report.revision_comparisons.length})</h3>
+            {report.revision_comparisons.length === 0 ? <p className="rg-muted-note">No plan comparisons are recorded yet.</p> : (
+              <ul className="rg-history-list">
+                {report.revision_comparisons.map((comparison) => (
+                  <li key={comparison.diff_id} className="rg-subcard">
+                    <strong>Earlier plan → current plan</strong>
+                    <p className="rg-body-copy">{comparison.changes.length} recorded changes.</p>
+                    <p className="rg-muted-note">
+                      Potentially affected checks: {comparison.impact_trace.potentially_affected_rules.length
+                        ? comparison.impact_trace.potentially_affected_rules.map((impact) => IMPACT_RULE_LABEL[impact.rule_id] ?? impact.rule_id).join(", ")
+                        : "none identified"}.
+                    </p>
+                    <p className="rg-muted-note">{comparison.impact_trace.full_evaluation_note}</p>
                   </li>
                 ))}
               </ul>

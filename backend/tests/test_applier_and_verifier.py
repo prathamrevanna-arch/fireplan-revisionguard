@@ -1,5 +1,8 @@
 from pathlib import Path
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
+import pytest
+from pydantic import ValidationError
 
 from backend.app.engine.applier import apply_proposal
 from backend.app.engine.geometry import to_shapely
@@ -9,12 +12,14 @@ from backend.app.engine.verifier import (
     verify_proposal,
 )
 from backend.app.models.layout import (
+    GeometrySpec,
     LayoutDocument,
-    RuleConfig,
+    LayoutElement,
     RuleFinding,
     RuleFindingStatus,
 )
-from backend.tests.mocks import run_all_rules
+from backend.app.models.verification import ProposalAction
+from backend.tests.mocks import default_rule_config, run_all_rules
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures" / "layouts"
@@ -40,6 +45,11 @@ def _finding(
         severity="HIGH" if status == "FAIL" else "INFO",
         affected_elements=["EL-1"],
         measured_value=measured_value,
+        required_value=None,
+        unit="m",
+        pinch_point=None,
+        evidence_geometry=[],
+        evidence_metrics={},
         explanation=f"{key} is {status}.",
         layout_version_id="v1",
     )
@@ -115,26 +125,68 @@ def test_applier_remove_element_movable_and_non_movable():
     assert "not movable" in (rejected_false.error or "")
 
 
-def test_applier_widen_opening_doors_and_rejects_non_doors():
+def test_widen_opening_is_rejected_by_contract_and_applier():
     layout = _load_c03_vb()
+    payload = {"action": "widen_opening", "element_id": "DOOR-01", "target_width_m": 1.4}
 
-    widened = apply_proposal(
-        layout,
-        {"action": "widen_opening", "element_id": "DOOR-01", "target_width_m": 1.4},
-    )
-    assert widened.valid is True
-    assert widened.working_copy is not None
-    door = next(el for el in widened.working_copy.elements if el.id == "DOOR-01")
-    assert door.properties.width_m == 1.4
-    # DOOR-01 was [[4, 1.5], [4, 2.5]] centered at (4, 2.0) -> now [[4, 1.3], [4, 2.7]].
-    assert door.geometry.coordinates == [[4.0, 1.3], [4.0, 2.7]]
+    with pytest.raises(ValidationError):
+        ProposalAction.model_validate(payload)
 
-    rejected = apply_proposal(
-        layout,
-        {"action": "widen_opening", "element_id": "FURN-012", "target_width_m": 1.4},
-    )
+    rejected = apply_proposal(layout, payload)
     assert rejected.valid is False
-    assert "door" in (rejected.error or "").lower()
+    assert rejected.working_copy is None
+
+    # Also verify AgnesClient structured parser rejects widen_opening.
+    import json as _json
+
+    import httpx
+
+    from backend.app.ai.agnes_client import AgnesClient, AgnesResponseError
+    from backend.app.ai.context_builder import build_proposal_context
+    from backend.tests.mocks import default_rule_config
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"content": _json.dumps(payload)},
+                    }
+                ]
+            },
+        )
+
+    client = AgnesClient(
+        api_key="test-key",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    ctx = build_proposal_context(
+        layout=layout,
+        finding=RuleFinding(
+            finding_id=uuid4(),
+            finding_key="EXIT_OBSTRUCTION:ROUTE-01:FURN-012",
+            rule_id="EXIT_OBSTRUCTION",
+            status="FAIL",
+            severity="critical",
+            affected_elements=["ROUTE-01", "FURN-012"],
+            measured_value=0.0,
+            required_value=0.0,
+            unit="m",
+            pinch_point=None,
+            evidence_geometry=[],
+            evidence_metrics={},
+            explanation="Blocked.",
+            layout_version_id=layout.layout_version_id,
+        ),
+        rule_config=default_rule_config(),
+    )
+    # Also verify AgnesClient structured parser rejects widen_opening with AgnesResponseError.
+    from backend.app.ai.agnes_client import AgnesClient
+
+    with pytest.raises(AgnesResponseError):
+        client.propose_fix(ctx)
 
 
 def test_applier_flag_for_manual_redesign_preserves_geometry():
@@ -171,16 +223,6 @@ def test_applier_rejects_unknown_actions_and_invalid_parameters():
     )
     assert extra_param.valid is False
 
-    bad_width = apply_proposal(
-        layout,
-        {
-            "action": "widen_opening",
-            "element_id": "DOOR-01",
-            "target_width_m": -0.5,
-        },
-    )
-    assert bad_width.valid is False
-
     missing_el = apply_proposal(
         layout,
         {"action": "move_element", "element_id": "NO-SUCH-ID", "dx": 1.0, "dy": 0.0},
@@ -211,6 +253,39 @@ def test_applier_rejects_geometry_validation_failure_out_of_bounds():
     assert out_of_bounds.valid is False
     assert out_of_bounds.working_copy is None
     assert "outside the declared layout bounds" in (out_of_bounds.error or "")
+
+
+def test_applier_rejects_candidate_not_contained_by_one_room_or_corridor():
+    layout = _load_c03_vb()
+    outside_rooms = apply_proposal(
+        layout,
+        {"action": "move_element", "element_id": "FURN-012", "dx": -3.0, "dy": -1.0},
+    )
+
+    assert outside_rooms.valid is False
+    assert outside_rooms.working_copy is None
+    assert "exactly one room or corridor" in (outside_rooms.error or "")
+
+
+def test_applier_rejects_candidate_overlapping_a_wall():
+    layout = _load_c03_vb()
+    layout.elements.append(
+        LayoutElement(
+            id="WALL-TEST",
+            type="wall",
+            geometry=GeometrySpec(
+                kind="linestring", coordinates=[[11.5, 0.0], [11.5, 4.0]]
+            ),
+        )
+    )
+    moved_into_wall = apply_proposal(
+        layout,
+        {"action": "move_element", "element_id": "FURN-012", "dx": 3.0, "dy": 0.0},
+    )
+
+    assert moved_into_wall.valid is False
+    assert moved_into_wall.working_copy is None
+    assert "WALL-TEST" in (moved_into_wall.error or "")
 
 
 # --- Verifier tests ---
@@ -299,7 +374,7 @@ def test_verifier_partially_resolved_and_unresolved_rules():
 
 def test_verify_proposal_end_to_end_c03_loop():
     layout = _load_c03_vb()
-    config = RuleConfig()
+    config = default_rule_config()
     target = "EXIT_OBSTRUCTION:ROUTE-01:FURN-012"
 
     invalid = verify_proposal(

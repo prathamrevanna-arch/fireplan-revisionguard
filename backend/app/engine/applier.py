@@ -5,7 +5,8 @@ from typing import Any
 from uuid import uuid4
 
 from pydantic import ValidationError
-from shapely.affinity import rotate, scale, translate
+from shapely.affinity import rotate, translate
+from shapely.geometry.base import BaseGeometry
 
 from backend.app.engine.geometry import (
     GeometryValidationError,
@@ -13,12 +14,16 @@ from backend.app.engine.geometry import (
     to_shapely,
     validate_geometry,
 )
-from backend.app.models.layout import GeometrySpec, LayoutDocument, LayoutElement
+from backend.app.models.layout import LayoutDocument
 from backend.app.models.verification import ApplyResult, ProposalAction
+
+_MOVABLE_PLAN_TYPES = {"furniture", "equipment"}
+_CONTAINER_TYPES = {"room", "corridor"}
+_COLLISION_TYPES = {"wall", "door", "furniture", "equipment", "exit"}
 
 
 def _has_extra_params(action: ProposalAction, allowed: set[str]) -> str | None:
-    optional_fields = ("dx", "dy", "angle_deg", "target_width_m")
+    optional_fields = ("dx", "dy", "angle_deg")
     unexpected = [
         name
         for name in optional_fields
@@ -35,51 +40,39 @@ def _require_finite(name: str, value: float | None) -> float:
     return float(value)
 
 
-def _widen_door(element: LayoutElement, target_width_m: float) -> None:
-    if element.geometry.kind == "linestring":
-        coords = element.geometry.coordinates
-        x0, y0 = float(coords[0][0]), float(coords[0][1])
-        x1, y1 = float(coords[-1][0]), float(coords[-1][1])
-        dx = x1 - x0
-        dy = y1 - y0
-        length = math.hypot(dx, dy)
-        if length <= 1e-9:
-            raise ValueError(f"Door '{element.id}' has zero-length centerline")
-        mx = (x0 + x1) / 2.0
-        my = (y0 + y1) / 2.0
-        half = target_width_m / 2.0
-        ux = dx / length
-        uy = dy / length
-        element.geometry = GeometrySpec(
-            kind="linestring",
-            coordinates=[
-                [round(mx - half * ux, 6), round(my - half * uy, 6)],
-                [round(mx + half * ux, 6), round(my + half * uy, 6)],
-            ],
+def _validate_movable_candidate(
+    layout: LayoutDocument,
+    target_id: str,
+    target_type: str,
+    movable: bool | None,
+    candidate: BaseGeometry,
+) -> str | None:
+    """Check blueprint containment and physical-clearance rules for a move/turn."""
+    if target_type not in _MOVABLE_PLAN_TYPES or movable is not True:
+        return "Only an explicitly movable furniture or equipment item can be moved or rotated."
+
+    containers = [
+        element
+        for element in layout.elements
+        if element.type in _CONTAINER_TYPES
+        and to_shapely(element.geometry).covers(candidate)
+    ]
+    if len(containers) != 1:
+        return (
+            f"Candidate geometry must lie fully within exactly one room or corridor; "
+            f"it is contained by {len(containers)}."
         )
-        element.properties.width_m = target_width_m
-        return
 
-    if element.geometry.kind == "polygon":
-        geom = to_shapely(element.geometry)
-        min_x, min_y, max_x, max_y = geom.bounds
-        span_x = max_x - min_x
-        span_y = max_y - min_y
-        if span_x >= span_y:
-            if span_x <= 1e-9:
-                raise ValueError(f"Door '{element.id}' has degenerate width")
-            widened = scale(geom, xfact=target_width_m / span_x, yfact=1.0, origin="centroid")
-        else:
-            if span_y <= 1e-9:
-                raise ValueError(f"Door '{element.id}' has degenerate width")
-            widened = scale(geom, xfact=1.0, yfact=target_width_m / span_y, origin="centroid")
-        element.geometry = from_shapely(widened)
-        element.properties.width_m = target_width_m
-        return
-
-    raise ValueError(
-        f"Door '{element.id}' must have linestring or polygon geometry to widen"
+    collisions = sorted(
+        element.id
+        for element in layout.elements
+        if element.id != target_id
+        and element.type in _COLLISION_TYPES
+        and to_shapely(element.geometry).intersects(candidate)
     )
+    if collisions:
+        return "Candidate geometry overlaps another plan element: " + ", ".join(collisions)
+    return None
 
 
 def apply_proposal(
@@ -156,22 +149,6 @@ def apply_proposal(
                 )
             working_copy.elements.pop(target_index)
 
-        elif action.action == "widen_opening":
-            if err := _has_extra_params(action, {"target_width_m"}):
-                return ApplyResult(valid=False, error=err)
-            if target.type != "door":
-                return ApplyResult(
-                    valid=False,
-                    error=f"widen_opening is only permitted on door elements, got '{target.type}'",
-                )
-            target_width_m = _require_finite("target_width_m", action.target_width_m)
-            if target_width_m <= 0:
-                return ApplyResult(
-                    valid=False,
-                    error="Parameter 'target_width_m' must be greater than 0",
-                )
-            _widen_door(target, target_width_m)
-
         elif action.action == "flag_for_manual_redesign":
             if err := _has_extra_params(action, set()):
                 return ApplyResult(valid=False, error=err)
@@ -195,5 +172,21 @@ def apply_proposal(
         validated, warnings = validate_geometry(working_copy)
     except GeometryValidationError as exc:
         return ApplyResult(valid=False, error=str(exc))
+
+    if action.action in {"move_element", "rotate_element"}:
+        validated_target = next(
+            (el for el in validated.elements if el.id == action.element_id), None
+        )
+        if validated_target is None:
+            return ApplyResult(valid=False, error="The edited element disappeared during validation.")
+        candidate_error = _validate_movable_candidate(
+            validated,
+            validated_target.id,
+            validated_target.type,
+            validated_target.properties.movable,
+            to_shapely(validated_target.geometry),
+        )
+        if candidate_error:
+            return ApplyResult(valid=False, error=candidate_error)
 
     return ApplyResult(valid=True, working_copy=validated, warnings=warnings)

@@ -11,7 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 def _layout(label: str, elements: list[dict]) -> LayoutDocument:
     return LayoutDocument.model_validate({
         "layout_version_id": f"test-{label}", "version_label": label,
-        "bounds": [-10, -10, 20, 20], "elements": elements,
+        "units": "m", "source_units": "m", "unit_resolution_status": "DECLARED",
+        "transform": {"scale_factor_to_m": 1.0, "origin_offset_m": [0.0, 0.0], "rotation_deg": 0.0, "is_mirrored": False},
+        "bounds": [-10, -10, 20, 20], "elements": elements, "warnings": [],
     })
 
 

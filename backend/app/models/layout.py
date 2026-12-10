@@ -11,7 +11,23 @@ ElementType = Literal[
     "wall", "room", "corridor", "door", "furniture", "equipment", "exit", "exit_route"
 ]
 VersionLabel = Literal["A", "B", "WORKING_COPY"]
+SourceUnits = Literal["mm", "cm", "m", "ft", "in", "UNKNOWN"]
+UnitResolutionStatus = Literal["DECLARED", "CONFIRMED_IN_PREFLIGHT", "UNRESOLVED"]
 RuleFindingStatus = Literal["PASS", "FAIL", "INDETERMINATE", "NOT_APPLICABLE"]
+MeasurementUnit = Literal["m", "m2", "ratio", "count"]
+RuleEvaluationStatus = Literal[
+    "PASS", "FAIL", "INDETERMINATE", "NOT_APPLICABLE", "NOT_EVALUATED"
+]
+AssessmentOutcome = Literal[
+    "INVALID_INPUT_BLOCKED",
+    "CRITICAL_EGRESS_VIOLATION",
+    "HIGH_EGRESS_VIOLATION",
+    "SUPPLEMENTAL_FIRE_SAFETY_FINDINGS",
+    "INCOMPLETE_REVIEW",
+    "REVIEW_REQUIRED_WARNINGS",
+    "NO_VIOLATIONS_IN_EVALUATED_CHECKS",
+]
+DemoScenarioFlow = Literal["single_plan", "ab_revision"]
 
 
 class GeometrySpec(BaseModel):
@@ -78,7 +94,10 @@ class ElementProperties(BaseModel):
     width_m: float | None = Field(default=None, gt=0)
     connects: tuple[str, str] | None = None
     occupiable: bool | None = None
+    occupancy_count: int | None = Field(default=None, ge=0)
+    swing_direction: Literal["INWARD", "OUTWARD_TO_EXIT", "UNKNOWN"] | None = None
     spine: list[Point2D] | None = None
+    equipment_kind: str | None = None
 
     @model_validator(mode="after")
     def check_spine(self) -> ElementProperties:
@@ -110,11 +129,64 @@ class LayoutElement(BaseModel):
         return self
 
 
+class SourceTransform(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scale_factor_to_m: float
+    origin_offset_m: Point2D
+    rotation_deg: float
+    is_mirrored: bool
+
+    @field_validator("scale_factor_to_m", "rotation_deg")
+    @classmethod
+    def scalar_must_be_finite(cls, value: float) -> float:
+        if not (-float("inf") < float(value) < float("inf")):
+            raise ValueError("transform values must be finite")
+        return value
+
+    @field_validator("origin_offset_m")
+    @classmethod
+    def offset_must_be_finite(cls, value: Point2D) -> Point2D:
+        if not all(-float("inf") < float(v) < float("inf") for v in value):
+            raise ValueError("origin_offset_m must be finite")
+        return value
+
+
 class RuleConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    min_corridor_clearance_m: float = Field(default=1.2, gt=0)
-    min_door_width_m: float = Field(default=0.85, gt=0)
-    exit_route_buffer_m: float = Field(default=0.0, ge=0)
+    min_plan_extent_m: float | None = Field(gt=0)
+    max_plan_extent_m: float | None = Field(gt=0)
+    min_corridor_clearance_m: float | None = Field(gt=0)
+    critical_width_ratio: float | None = Field(gt=0, le=1.0)
+    max_travel_distance_m: float | None = Field(gt=0)
+    max_dead_end_m: float | None = Field(gt=0)
+    min_door_width_m: float | None = Field(gt=0)
+    outward_swing_occupancy_threshold: int | None = Field(ge=0)
+    two_exit_min_occupancy: int | None = Field(ge=0)
+    two_exit_min_area_m2: float | None = Field(gt=0)
+    min_exit_remoteness_ratio: float | None = Field(gt=0, le=1.0)
+    exit_route_buffer_m: float | None = Field(ge=0)
+    max_equipment_access_distance_by_kind_m: dict[str, float]
+    equipment_path_model_version: str | None
+
+
+class GeometryConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    precision_m: float = Field(gt=0)
+    revision_diff_epsilon_m: float = Field(gt=0)
+    door_corridor_snap_tolerance_m: float = Field(gt=0)
+    corridor_max_sample_step_m: float = Field(gt=0)
+    junction_exclusion_radius_m: float = Field(gt=0)
+    width_tolerance_m: float = Field(gt=0)
+    distance_tolerance_m: float = Field(gt=0)
+    min_polygon_area_m2: float = Field(gt=0)
+    repair_area_tolerance_ratio: float = Field(gt=0, le=1.0)
+
+
+class FindingEvidenceGeometry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: str = Field(min_length=1)
+    geometry: GeometrySpec
+    element_ids: list[str]
 
 
 class RuleFinding(BaseModel):
@@ -127,22 +199,68 @@ class RuleFinding(BaseModel):
     status: RuleFindingStatus
     severity: str = Field(min_length=1)
     affected_elements: list[str]
-    measured_value: float | None = None
-    required_value: float | None = None
-    unit: Literal["m"] = "m"
-    pinch_point: Point2D | None = None
+    measured_value: float | None
+    required_value: float | None
+    unit: MeasurementUnit
+    pinch_point: Point2D | None
+    evidence_geometry: list[FindingEvidenceGeometry]
+    evidence_metrics: dict[str, int | float | str | bool | None]
     explanation: str = Field(min_length=1)
     layout_version_id: str = Field(min_length=1)
+
+
+class RuleSubjectResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    subject_id: str = Field(min_length=1)
+    status: RuleEvaluationStatus
+    finding_keys: list[str]
+
+
+class RuleEvaluation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rule_id: str = Field(min_length=1)
+    status: RuleEvaluationStatus
+    not_evaluated_reason: str | None
+    findings: list[RuleFinding]
+    subject_results: list[RuleSubjectResult]
+
+
+class ProfileVersion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    profile_version_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    version_number: int = Field(ge=1)
+    rule_config_version: str = Field(min_length=1)
+    geometry_config_version: str = Field(min_length=1)
+    jurisdiction: str | None
+    code_edition: str | None
+    verification_status: Literal["ILLUSTRATIVE_UNVERIFIED", "PROFESSIONALLY_REVIEWED"]
+    enabled_rule_ids: list[str]
+    rule_config: RuleConfig
+    geometry_config: GeometryConfig
+
+
+class AssessmentResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    layout_version_id: str = Field(min_length=1)
+    profile_version_id: str = Field(min_length=1)
+    outcome: AssessmentOutcome
+    rule_evaluations: list[RuleEvaluation]
+    findings: list[RuleFinding]
+    warnings: list[str]
 
 
 class LayoutDocument(BaseModel):
     model_config = ConfigDict(extra="forbid")
     layout_version_id: str = Field(min_length=1)
     version_label: VersionLabel
-    units: Literal["m"] = "m"
+    units: Literal["m"]
+    source_units: SourceUnits
+    unit_resolution_status: UnitResolutionStatus
+    transform: SourceTransform
     bounds: tuple[float, float, float, float]
     elements: list[LayoutElement]
-    warnings: list[str] = Field(default_factory=list)
+    warnings: list[str]
 
     @field_validator("bounds")
     @classmethod
@@ -164,4 +282,27 @@ class LayoutDocument(BaseModel):
         if len(ids) != len(set(ids)):
             raise ValueError("element IDs must be unique within a layout")
         return self
+
+
+class DemoScenario(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    purpose: str = Field(min_length=1)
+    supported_flow: DemoScenarioFlow
+    profile_version_id: str = Field(min_length=1)
+    enabled_rule_ids: list[str]
+    deferred_rule_ids: list[str]
+    layout_a_version_id: str | None
+    layout_b_version_id: str = Field(min_length=1)
+    plan_labels: list[VersionLabel]
+    limitations: str = Field(min_length=1)
+    fixture_files: list[str]
+
+
+class DemoScenarioDetail(DemoScenario):
+    layout_a: LayoutDocument | None
+    layout_b: LayoutDocument
 

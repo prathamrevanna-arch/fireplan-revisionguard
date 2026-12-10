@@ -1,13 +1,32 @@
 import type {
+  AgnesRunAttempt,
+  AgnesRunResponse,
   ApprovalDecision,
   ApprovalRecord,
+  AssessmentOutcome,
+  AssessmentResult,
+  DemoScenario,
+  DemoScenarioDetail,
+  DiffEntry,
   LayoutDocument,
+  ProfileVersion,
   ProposalAction,
+  ProposalVerificationResponse,
+  RevisionImpactTrace,
   RevisionDiff,
   RuleConfig,
+  RuleEvaluation,
   RuleFinding,
   VerificationResult,
 } from "@shared/schema";
+
+export type {
+  AgnesRunAttempt,
+  AgnesRunResponse,
+  DemoScenario,
+  DemoScenarioDetail,
+  ProposalVerificationResponse,
+};
 
 export class ApiError extends Error {
   readonly status: number;
@@ -26,7 +45,8 @@ export class ApiError extends Error {
 export interface ProjectSummary {
   project_id: string;
   name: string;
-  rule_config: RuleConfig;
+  profile_version_id?: string | null;
+  rule_config: RuleConfig | null;
   created_at?: string;
   layout_a_version_id?: string | null;
   layout_b_version_id?: string | null;
@@ -40,13 +60,26 @@ export interface LayoutUploadResponse {
 
 export interface CompareResponse extends RevisionDiff {
   diff_id: string;
+  impact_trace: RevisionImpactTrace;
+  assessment: AnalysisRunResponse;
 }
 
 export interface CheckResponse {
+  run_id?: string;
   status: "COMPLETE" | "INDETERMINATE";
   layout_version_id: string;
+  profile_version_id?: string;
+  outcome?: AssessmentOutcome;
+  rule_evaluations?: RuleEvaluation[];
   findings: RuleFinding[];
   warnings: string[];
+}
+
+export interface AnalysisRunResponse extends AssessmentResult {
+  run_id: string;
+  status?: "COMPLETE" | "INDETERMINATE";
+  enabled_rule_ids: string[];
+  deferred_rule_ids: string[];
 }
 
 export interface FindingsResponse {
@@ -54,34 +87,32 @@ export interface FindingsResponse {
   findings: RuleFinding[];
 }
 
-export interface ProposeResponse {
-  proposal_id: string;
-  finding_id: string;
-  iteration: number;
-  proposal: ProposalAction;
-  model: string;
-  usage: Record<string, number>;
-  cost_status: string;
-}
+export type VerifyResponse = ProposalVerificationResponse;
 
-export interface VerifyResponse {
-  verification_id: string;
-  proposal_id: string;
-  finding_id: string;
-  iteration: number;
-  verification: VerificationResult;
-  working_copy: LayoutDocument;
-  before_findings: RuleFinding[];
-  after_findings: RuleFinding[];
+export interface AgnesRunRequest {
+  layoutVersionId: string;
+  targetFindingKey: string;
+  objective: string;
+  profileVersionId: string;
+  demoSeed?: "scn-10-regression";
 }
 
 export interface ProjectReportResponse {
   project_id: string;
   name: string;
-  rule_config: RuleConfig;
+  profile_version_id?: string | null;
+  rule_config: RuleConfig | null;
   layout_a_version_id: string | null;
   layout_b_version_id: string | null;
   findings: RuleFinding[];
+  revision_comparisons: Array<{
+    diff_id: string;
+    layout_a_version_id: string;
+    layout_b_version_id: string;
+    changes: DiffEntry[];
+    impact_trace: RevisionImpactTrace;
+    created_at: string;
+  }>;
   proposals: Array<{
     proposal_id: string;
     finding_id: string;
@@ -136,7 +167,10 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       detail = parsed;
     }
     const retryable =
-      response.status === 503 || response.status === 429 || response.status === 502;
+      response.status === 504 ||
+      response.status === 503 ||
+      response.status === 429 ||
+      response.status === 502;
     throw new ApiError(response.status, detail, retryable);
   }
 
@@ -144,10 +178,24 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
-  createProject(name: string, ruleConfig: RuleConfig): Promise<ProjectSummary> {
+  getProfiles(): Promise<ProfileVersion[]> {
+    return requestJson<ProfileVersion[]>("/profiles");
+  },
+
+  getScenarios(): Promise<DemoScenario[]> {
+    return requestJson<DemoScenario[]>("/demo/scenarios");
+  },
+
+  getScenario(scenarioId: string): Promise<DemoScenarioDetail> {
+    return requestJson<DemoScenarioDetail>(
+      `/demo/scenarios/${encodeURIComponent(scenarioId)}`
+    );
+  },
+
+  createProject(name: string, profileVersionId: string): Promise<ProjectSummary> {
     return requestJson<ProjectSummary>("/projects", {
       method: "POST",
-      body: JSON.stringify({ name, rule_config: ruleConfig }),
+      body: JSON.stringify({ name, profile_version_id: profileVersionId }),
     });
   },
 
@@ -155,12 +203,20 @@ export const apiClient = {
     return requestJson<ProjectSummary>(`/projects/${encodeURIComponent(projectId)}`);
   },
 
-  uploadLayout(projectId: string, layout: LayoutDocument): Promise<LayoutUploadResponse> {
+  uploadLayout(
+    projectId: string,
+    layoutDocument: LayoutDocument,
+    versionLabel?: "A" | "B"
+  ): Promise<LayoutUploadResponse> {
+    const label = versionLabel ?? (layoutDocument.version_label === "A" ? "A" : "B");
     return requestJson<LayoutUploadResponse>(
       `/projects/${encodeURIComponent(projectId)}/layouts`,
       {
         method: "POST",
-        body: JSON.stringify({ layout }),
+        body: JSON.stringify({
+          version_label: label,
+          layout_document: layoutDocument,
+        }),
       }
     );
   },
@@ -168,7 +224,8 @@ export const apiClient = {
   compareProject(
     projectId: string,
     layoutAVersionId?: string | null,
-    layoutBVersionId?: string | null
+    layoutBVersionId?: string | null,
+    profileVersionId?: string | null
   ): Promise<CompareResponse> {
     return requestJson<CompareResponse>(
       `/projects/${encodeURIComponent(projectId)}/compare`,
@@ -177,6 +234,7 @@ export const apiClient = {
         body: JSON.stringify({
           layout_a_version_id: layoutAVersionId ?? null,
           layout_b_version_id: layoutBVersionId ?? null,
+          profile_version_id: profileVersionId ?? null,
         }),
       }
     );
@@ -184,7 +242,8 @@ export const apiClient = {
 
   checkProject(
     projectId: string,
-    layoutVersionId?: string | null
+    layoutVersionId: string | null | undefined,
+    profileVersionId: string
   ): Promise<CheckResponse> {
     return requestJson<CheckResponse>(
       `/projects/${encodeURIComponent(projectId)}/check`,
@@ -192,7 +251,21 @@ export const apiClient = {
         method: "POST",
         body: JSON.stringify({
           layout_version_id: layoutVersionId ?? null,
+          profile_version_id: profileVersionId,
         }),
+      }
+    );
+  },
+
+  runAnalysis(
+    layoutVersionId: string,
+    profileVersionId: string
+  ): Promise<AnalysisRunResponse> {
+    return requestJson<AnalysisRunResponse>(
+      `/layouts/${encodeURIComponent(layoutVersionId)}/analysis-runs`,
+      {
+        method: "POST",
+        body: JSON.stringify({ profile_version_id: profileVersionId }),
       }
     );
   },
@@ -209,18 +282,17 @@ export const apiClient = {
     );
   },
 
-  proposeForFinding(findingId: string): Promise<ProposeResponse> {
-    return requestJson<ProposeResponse>(
-      `/findings/${encodeURIComponent(findingId)}/propose`,
-      { method: "POST" }
-    );
-  },
-
-  verifyProposal(proposalId: string): Promise<VerifyResponse> {
-    return requestJson<VerifyResponse>(
-      `/proposals/${encodeURIComponent(proposalId)}/verify`,
-      { method: "POST" }
-    );
+  runAgnes(request: AgnesRunRequest): Promise<AgnesRunResponse> {
+    return requestJson<AgnesRunResponse>("/agnes/runs", {
+      method: "POST",
+      body: JSON.stringify({
+        layout_version_id: request.layoutVersionId,
+        target_finding_key: request.targetFindingKey,
+        objective: request.objective,
+        profile_version_id: request.profileVersionId,
+        ...(request.demoSeed ? { demo_seed: request.demoSeed } : {}),
+      }),
+    });
   },
 
   approveVerification(

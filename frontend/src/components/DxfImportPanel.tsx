@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { LayoutDocument, RuleFinding } from "@shared/schema";
+import type { LayoutDocument, ProfileVersion, RuleFinding } from "@shared/schema";
 import { elementTypeLabel, readableError } from "../utils/presentation";
 
 type ElementType = LayoutDocument["elements"][number]["type"];
@@ -39,7 +39,14 @@ interface ProjectResponse {
 }
 
 interface Props {
-  onImported: (projectId: string, layout: LayoutDocument, findings: RuleFinding[], warnings: string[]) => void;
+  profiles?: ProfileVersion[];
+  onImported: (
+    projectId: string,
+    layout: LayoutDocument,
+    findings: RuleFinding[],
+    warnings: string[],
+    profileVersionId: string
+  ) => void;
 }
 
 const ELEMENT_TYPES: ElementType[] = [
@@ -88,10 +95,12 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return readResponse<T>(response);
 }
 
-export function DxfImportPanel({ onImported }: Props) {
+// Deferred post-demo: excluded from active demo entry points in App.tsx.
+export function DxfImportPanel({ profiles = [], onImported }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [inspection, setInspection] = useState<DxfInspection | null>(null);
   const [projectId, setProjectId] = useState("");
+  const [selectedProfileId, setSelectedProfileId] = useState("");
   const [layerMap, setLayerMap] = useState<Record<string, ElementType | "">>({});
   const [versionLabel, setVersionLabel] = useState<"A" | "B">("B");
   const [unitScale, setUnitScale] = useState("");
@@ -146,6 +155,10 @@ export function DxfImportPanel({ onImported }: Props) {
       setError("Choose at least one drawing layer to include.");
       return;
     }
+    if (!selectedProfileId) {
+      setError("Select an assessment profile before importing and checking the plan.");
+      return;
+    }
     const scale = unitScale.trim() === "" ? undefined : Number(unitScale);
     if (scale !== undefined && (!Number.isFinite(scale) || scale <= 0)) {
       setError("Enter a scale greater than zero, in metres per drawing unit.");
@@ -166,9 +179,10 @@ export function DxfImportPanel({ onImported }: Props) {
       );
       const checked = await postJson<CheckResponse>(`/projects/${projectId}/check`, {
         layout_version_id: imported.layout_version_id,
+        profile_version_id: selectedProfileId,
       });
       const warnings = [...new Set([...inspection.warnings, ...imported.warnings, ...checked.warnings])];
-      onImported(projectId, imported.layout, checked.findings, warnings);
+      onImported(projectId, imported.layout, checked.findings, warnings, selectedProfileId);
       setImportWarnings(warnings);
       setImported(true);
       setMessage(`The ${versionLabel === "A" ? "earlier" : "current"} plan is ready. Its safety checks are shown below.`);
@@ -229,6 +243,24 @@ export function DxfImportPanel({ onImported }: Props) {
             <select value={versionLabel} onChange={(event) => setVersionLabel(event.target.value as "A" | "B")}>
               <option value="A">Earlier plan</option>
               <option value="B">Current plan</option>
+            </select>
+          </label>
+          <label className="dxf-field">
+            Assessment profile
+            <select
+              aria-label="Assessment profile"
+              value={selectedProfileId}
+              onChange={(event) => {
+                setSelectedProfileId(event.target.value);
+                setError("");
+              }}
+            >
+              <option value="">Select an assessment profile…</option>
+              {profiles.map((profile) => (
+                <option key={profile.profile_version_id} value={profile.profile_version_id}>
+                  {profile.name} ({profile.profile_version_id})
+                </option>
+              ))}
             </select>
           </label>
           <div className="dxf-table-wrap">

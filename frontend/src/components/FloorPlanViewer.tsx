@@ -12,9 +12,9 @@ import type {
 import { layoutElementLabel } from "../utils/presentation";
 
 export interface FloorPlanViewerProps {
-  layoutA: LayoutDocument;
+  layoutA?: LayoutDocument | null;
   layoutB: LayoutDocument;
-  diff: RevisionDiff;
+  diff?: RevisionDiff | null;
   findings?: RuleFinding[];
   /** Proposed geometry in the same meter-based coordinates as the layouts. */
   proposedOverlay?: LayoutElement[];
@@ -186,10 +186,12 @@ export function FloorPlanViewer({
   const [camera, setCamera] = useState<Camera | null>(null);
   const [dragging, setDragging] = useState(false);
 
+  const isComparisonMode = Boolean(layoutA && diff);
+
   const sourceExtent = useMemo(
     () =>
       combineExtents([
-        layoutA.bounds,
+        ...(layoutA ? [layoutA.bounds] : []),
         layoutB.bounds,
         ...proposedOverlay.map(geometryExtent),
       ]),
@@ -218,6 +220,7 @@ export function FloorPlanViewer({
   const issueIds = new Set(findings.filter((finding) => finding.status === "FAIL").flatMap((finding) => finding.affected_elements));
 
   function selectElement(element: LayoutElement) {
+    if (!diff) return;
     const change = elementChange(element.id, diff.changes);
     if (change) onSelectChange?.(change);
   }
@@ -285,9 +288,16 @@ export function FloorPlanViewer({
         .fpv-note { margin-left:auto; }
       `}</style>
       <div className="fpv-toolbar">
-        <div className="fpv-versions" aria-label="Compared plan versions">
-          <span className="fpv-version fpv-version-a">Earlier plan</span>
-          <span aria-hidden="true">→</span>
+        <div
+          className="fpv-versions"
+          aria-label={isComparisonMode ? "Compared plan versions" : "Reviewed plan version"}
+        >
+          {isComparisonMode && (
+            <>
+              <span className="fpv-version fpv-version-a">Earlier plan</span>
+              <span aria-hidden="true">→</span>
+            </>
+          )}
           <span className="fpv-version fpv-version-b">Current plan</span>
           {proposedOverlay.length > 0 && <span className="fpv-version fpv-version-proposal">Suggested position</span>}
         </div>
@@ -302,7 +312,11 @@ export function FloorPlanViewer({
         className="fpv-canvas"
         viewBox={`${visibleCamera.x} ${visibleCamera.y} ${visibleCamera.width} ${visibleCamera.height}`}
         role="img"
-        aria-label="Earlier plan shown as an outline and current plan shown in color. Scroll to zoom and drag to move around."
+        aria-label={
+          isComparisonMode
+            ? "Earlier plan shown as an outline and current plan shown in color. Scroll to zoom and drag to move around."
+            : "Current floor plan shown in color. Scroll to zoom and drag to move around."
+        }
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -310,14 +324,20 @@ export function FloorPlanViewer({
         onPointerCancel={handlePointerUp}
         style={{ cursor: dragging ? "grabbing" : "grab" }}
       >
-        <title>Plan comparison</title>
-        <desc>Earlier plan, current plan, safety issues, and any suggested position.</desc>
-        <g aria-label="Earlier plan">
-          {layoutA.elements.map((element) => (
-            <ElementShape key={`a:${element.id}`} element={element} project={project} version="A"
-              selected={selectedIds.has(element.id)} issue={issueIds.has(element.id)} onSelect={() => selectElement(element)} />
-          ))}
-        </g>
+        <title>{isComparisonMode ? "Plan comparison" : "Floor plan review"}</title>
+        <desc>
+          {isComparisonMode
+            ? "Earlier plan, current plan, safety issues, and any suggested position."
+            : "Current plan, safety issues, and any suggested position."}
+        </desc>
+        {layoutA && (
+          <g aria-label="Earlier plan">
+            {layoutA.elements.map((element) => (
+              <ElementShape key={`a:${element.id}`} element={element} project={project} version="A"
+                selected={selectedIds.has(element.id)} issue={issueIds.has(element.id)} onSelect={() => selectElement(element)} />
+            ))}
+          </g>
+        )}
         <g aria-label="Current plan">
           {layoutB.elements.map((element) => (
             <ElementShape key={`b:${element.id}`} element={element} project={project} version="B"
@@ -338,11 +358,17 @@ export function FloorPlanViewer({
         </g>
       </svg>
       <div className="fpv-legend" aria-label="Map legend">
-        <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#9da89e", borderStyle: "dashed" }} /> Earlier plan</span>
+        {isComparisonMode && (
+          <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#9da89e", borderStyle: "dashed" }} /> Earlier plan</span>
+        )}
         <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#91aa9c" }} /> Current plan</span>
         <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#b18c70", borderStyle: "dashed" }} /> Suggested position</span>
         <span className="fpv-legend-item"><i className="fpv-swatch" style={{ color: "#b5756c" }} /> Safety issue</span>
-        <span className="fpv-note">Drag to move · scroll to zoom · select a change to highlight it</span>
+        <span className="fpv-note">
+          {isComparisonMode
+            ? "Drag to move · scroll to zoom · select a change to highlight it"
+            : "Drag to move · scroll to zoom"}
+        </span>
       </div>
     </section>
   );

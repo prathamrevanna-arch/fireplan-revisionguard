@@ -8,6 +8,7 @@ from shapely.geometry import Point
 from shapely.ops import unary_union
 
 from backend.app.engine.geometry import to_shapely
+from backend.app.engine.profiles import SAFEREV_DEMO_ILLUSTRATIVE_V1
 from backend.app.models.layout import (
     LayoutDocument,
     LayoutElement,
@@ -44,6 +45,7 @@ class ProposalContext(BaseModel):
     bounds: tuple[float, float, float, float]
     rule_config: RuleConfig
     target_finding: RuleFinding
+    objective: str = ""
     relevant_elements: list[LayoutElement] = Field(default_factory=list)
     prior_attempts: list[PriorAttempt] = Field(default_factory=list)
     context_radius_m: float = CONTEXT_RADIUS_M
@@ -55,12 +57,13 @@ def build_proposal_context(
     rule_config: RuleConfig | None = None,
     prior_attempts: Sequence[PriorAttempt] = (),
     radius_m: float = CONTEXT_RADIUS_M,
+    objective: str = "",
 ) -> ProposalContext:
     """Build deterministic, bounded context within radius_m of the target finding.
 
     Uses Shapely 2.x STRtree with dwithin(radius_m) and never mutates inputs.
     """
-    config = (rule_config or RuleConfig()).model_copy(deep=True)
+    config = (rule_config or SAFEREV_DEMO_ILLUSTRATIVE_V1.rule_config).model_copy(deep=True)
     finding_copy = finding.model_copy(deep=True)
 
     elements_by_id = {el.id: el for el in layout.elements}
@@ -121,6 +124,7 @@ def build_proposal_context(
         bounds=layout.bounds,
         rule_config=config,
         target_finding=finding_copy,
+        objective=objective,
         relevant_elements=relevant_elements,
         prior_attempts=bounded_attempts,
         context_radius_m=radius_m,

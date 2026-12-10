@@ -19,6 +19,14 @@ const layout = (id: string, version: "A" | "B", item: LayoutElement): LayoutDocu
   layout_version_id: id,
   version_label: version,
   units: "m",
+  source_units: "m",
+  unit_resolution_status: "DECLARED",
+  transform: {
+    scale_factor_to_m: 1.0,
+    origin_offset_m: [0, 0],
+    rotation_deg: 0,
+    is_mirrored: false,
+  },
   bounds: [0, 0, 8, 4],
   elements: [item],
   warnings: [],
@@ -72,6 +80,8 @@ describe("FloorPlanViewer", () => {
       required_value: 0,
       unit: "m",
       pinch_point: [3.5, 1.5],
+      evidence_geometry: [],
+      evidence_metrics: {},
       explanation: "The item touches the route.",
       layout_version_id: "b",
     };
@@ -83,5 +93,17 @@ describe("FloorPlanViewer", () => {
     expect(currentPaths[0]).toHaveAttribute("stroke", "#946f4c");
     expect(currentPaths[1]).toHaveAttribute("stroke", "#a34f4b");
     expect(container.querySelector('[aria-label="Safety issue locations"] circle')).toBeInTheDocument();
+  });
+
+  it("renders single-plan mode without an earlier plan layer or legend", () => {
+    const item = element("CAB-1", 3);
+    const { container, queryByText, getAllByText } = render(
+      <FloorPlanViewer layoutB={layout("b", "B", item)} />,
+    );
+
+    expect(container.querySelector('[aria-label="Earlier plan"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Current plan"] path')).toBeInTheDocument();
+    expect(queryByText("Earlier plan")).toBeNull();
+    expect(getAllByText("Current plan").length).toBeGreaterThanOrEqual(1);
   });
 });
