@@ -24,6 +24,14 @@ FIXTURES = ROOT / "fixtures" / "layouts"
 
 def test_blank_process_key_falls_back_to_repository_env(monkeypatch):
     monkeypatch.setenv("AGNES_API_KEY", "  ")
+    # CI checkouts intentionally do not contain a repository .env. Simulate
+    # the local file being present so this test exercises the fallback path
+    # without depending on the developer machine's files.
+    monkeypatch.setattr(
+        agnes_client_module.Path,
+        "exists",
+        lambda self: self.name == ".env",
+    )
     monkeypatch.setattr(
         agnes_client_module,
         "dotenv_values",
