@@ -8,12 +8,12 @@ import type {
   DiffEntry,
   LayoutDocument,
   ProfileVersion,
-  RevisionDiff,
   RuleFinding,
 } from "@shared/schema";
 import {
   ApiError,
   apiClient,
+  type CompareResponse,
   type ProjectReportResponse,
 } from "./api/client";
 import { AuditReportModal } from "./components/AuditReportModal";
@@ -44,12 +44,36 @@ function toApiError(caught: unknown): ApiError {
   return new ApiError(0, readableError(caught instanceof Error ? caught.message : "The request could not be completed."), true);
 }
 
+function scenarioTitle(scenario: DemoScenario): string {
+  if (scenario.scenario_id === "c03-single-plan") return "Check a sample plan";
+  if (scenario.scenario_id === "c03-ab-revision") return "Compare earlier and current plans";
+  if (scenario.scenario_id === "scn-10-regression") return "See how a move can create a new issue";
+  return scenario.title;
+}
+
+function scenarioDescription(scenario: DemoScenario): string {
+  if (scenario.scenario_id === "c03-single-plan") {
+    return "Review one sample floor plan. SafeRev checks plan measurements and shapes, paths to exits, corridor width, and blocked exit routes.";
+  }
+  if (scenario.scenario_id === "c03-ab-revision") {
+    return "Compare an earlier plan with the current one to see what changed. SafeRev then checks the whole current plan.";
+  }
+  if (scenario.scenario_id === "scn-10-regression") {
+    return "A cabinet blocks one corridor. Moving it clears that corridor but blocks another exit route, so you can see SafeRev catch the new problem.";
+  }
+  return scenario.description;
+}
+
+function scenarioPlanLabel(scenario: DemoScenario): string {
+  return scenario.supported_flow === "single_plan" ? "One plan" : "Earlier plan → Current plan";
+}
+
 export default function App() {
   const [showHome, setShowHome] = useState(true);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [layoutA, setLayoutA] = useState<LayoutDocument | null>(null);
   const [layoutB, setLayoutB] = useState<LayoutDocument | null>(null);
-  const [revisionDiff, setRevisionDiff] = useState<RevisionDiff | null>(null);
+  const [revisionDiff, setRevisionDiff] = useState<CompareResponse | null>(null);
   const [findings, setFindings] = useState<RuleFinding[]>([]);
   const [selectedChange, setSelectedChange] = useState<DiffEntry | null>(null);
   const [selectedFinding, setSelectedFinding] = useState<RuleFinding | null>(null);
@@ -73,6 +97,24 @@ export default function App() {
   const [activeScenario, setActiveScenario] = useState<DemoScenario | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [report, setReport] = useState<ProjectReportResponse | null>(null);
+
+  function resetReviewSelection() {
+    setProjectId(null);
+    setLayoutA(null);
+    setLayoutB(null);
+    setRevisionDiff(null);
+    setFindings([]);
+    setSelectedChange(null);
+    setSelectedFinding(null);
+    setActiveScenario(null);
+    setActiveProfile(null);
+    setActiveProfileId(null);
+    setActiveRun(null);
+    setAgnesRunError(null);
+    setApprovalByVerification({});
+    setMessage("");
+    setError("");
+  }
 
   async function ensureProfilesLoaded(): Promise<ProfileVersion[]> {
     if (availableProfiles.length > 0) return availableProfiles;
@@ -130,7 +172,7 @@ export default function App() {
       const matchedProfile =
         loadedProfiles.find((p) => p.profile_version_id === detail.profile_version_id) ?? null;
       if (!matchedProfile) {
-        throw new Error(`Scenario profile "${detail.profile_version_id}" is unavailable.`);
+        throw new Error("The sample plan's check settings are unavailable. Please reload the page and try again.");
       }
       const created = await apiClient.createProject(detail.title, matchedProfile.profile_version_id);
       const runId = crypto.randomUUID();
@@ -143,18 +185,12 @@ export default function App() {
         const nextA = preparedFixture(detail.layout_a, "A", `viewer-${runId}-A`);
         await apiClient.uploadLayout(created.project_id, nextA, "A");
         await apiClient.uploadLayout(created.project_id, nextB, "B");
-        const [diffResponse, checkResponse] = await Promise.all([
-          apiClient.compareProject(
-            created.project_id,
-            nextA.layout_version_id,
-            nextB.layout_version_id
-          ),
-          apiClient.checkProject(
-            created.project_id,
-            nextB.layout_version_id,
-            matchedProfile.profile_version_id
-          ),
-        ]);
+        const diffResponse = await apiClient.compareProject(
+          created.project_id,
+          nextA.layout_version_id,
+          nextB.layout_version_id,
+          matchedProfile.profile_version_id
+        );
         setProjectId(created.project_id);
         setActiveScenario(detail);
         setActiveProfile(matchedProfile);
@@ -162,11 +198,11 @@ export default function App() {
         setLayoutA(nextA);
         setLayoutB(nextB);
         setRevisionDiff(diffResponse);
-        setFindings(checkResponse.findings);
-        selectDefaultFinding(checkResponse.findings);
+        setFindings(diffResponse.assessment.findings);
+        selectDefaultFinding(diffResponse.assessment.findings);
         setSelectedChange(null);
         setMessage(
-          `“${detail.title}” is ready. We found ${diffResponse.changes.length} changes and checked ${checkResponse.findings.length} safety items.`
+          `“${detail.title}” is ready. We found ${diffResponse.changes.length} changes and checked ${diffResponse.assessment.findings.length} safety items.`
         );
       } else {
         await apiClient.uploadLayout(created.project_id, nextB, "B");
@@ -182,10 +218,14 @@ export default function App() {
         setLayoutB(nextB);
         setRevisionDiff(null);
         setFindings(assessed.findings);
-        selectDefaultFinding(assessed.findings);
+        const seededTarget = detail.scenario_id === "scn-10-regression"
+          ? assessed.findings.find((finding) => finding.finding_key === "CORRIDOR_CLEARANCE:CORR-A")
+          : undefined;
+        if (seededTarget) setSelectedFinding(seededTarget);
+        else selectDefaultFinding(assessed.findings);
         setSelectedChange(null);
         setMessage(
-          `“${detail.title}” is ready for single-plan review. ${assessed.findings.length} safety checks were evaluated.`
+          `${scenarioTitle(detail)} is ready. SafeRev completed ${assessed.findings.length} safety checks.`
         );
       }
     } catch (caught) {
@@ -198,6 +238,15 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function openPreparedRegressionExample() {
+    const regression = scenarios.find((scenario) => scenario.scenario_id === "scn-10-regression");
+    if (!regression) {
+      setError("The prepared example is unavailable. Reload the sample plans and try again.");
+      return;
+    }
+    void loadScenario(regression);
   }
 
   async function handleCreateCustomProject(
@@ -215,7 +264,7 @@ export default function App() {
       const selectedProfile =
         loadedProfiles.find((p) => p.profile_version_id === profileVersionId) ?? null;
       if (!selectedProfile) {
-        throw new Error(`Selected profile "${profileVersionId}" is unavailable.`);
+        throw new Error("Those check settings are unavailable. Please reload the page and try again.");
       }
       const created = await apiClient.createProject(name, selectedProfile.profile_version_id);
       if (uploadedA) {
@@ -224,20 +273,16 @@ export default function App() {
       if (uploadedB) {
         await apiClient.uploadLayout(created.project_id, uploadedB, "B");
       }
-      let nextDiff: RevisionDiff | null = null;
+      let nextDiff: CompareResponse | null = null;
       let nextFindings: RuleFinding[] = [];
       if (uploadedA && uploadedB) {
         nextDiff = await apiClient.compareProject(
           created.project_id,
           uploadedA.layout_version_id,
-          uploadedB.layout_version_id
-        );
-        const checked = await apiClient.checkProject(
-          created.project_id,
           uploadedB.layout_version_id,
           selectedProfile.profile_version_id
         );
-        nextFindings = checked.findings;
+        nextFindings = nextDiff.assessment.findings;
       } else if (uploadedB) {
         const assessed = await apiClient.runAnalysis(
           uploadedB.layout_version_id,
@@ -259,7 +304,7 @@ export default function App() {
       setMessage(
         uploadedA
           ? `“${name}” is ready. ${nextFindings.length} safety checks are available.`
-          : `“${name}” is ready for single-plan review. ${nextFindings.length} safety checks are available.`
+          : `“${name}” is ready. SafeRev completed ${nextFindings.length} safety checks.`
       );
     } catch (caught) {
       setError(readableError(caught instanceof Error ? caught.message : "Could not create the review."));
@@ -295,7 +340,7 @@ export default function App() {
     }
   }
 
-  async function handleRunAgnes() {
+  async function handleRunAgnes(demoSeed?: "scn-10-regression") {
     if (!layoutB || !selectedFinding || !activeProfileId) return;
     setAgnesRunLoading(true);
     setAgnesRunError(null);
@@ -303,8 +348,11 @@ export default function App() {
       const run = await apiClient.runAgnes({
         layoutVersionId: layoutB.layout_version_id,
         targetFindingKey: selectedFinding.finding_key,
-        objective,
+        objective: demoSeed
+          ? "Demonstrate the corridor fix and catch any newly blocked exit route."
+          : objective,
         profileVersionId: activeProfileId,
+        ...(demoSeed ? { demoSeed } : {}),
       });
       setActiveRun(run);
     } catch (caught) {
@@ -367,14 +415,13 @@ export default function App() {
   if (showHome) {
     return (
       <HomePage
-        onGetStarted={() => setShowHome(false)}
-        onTrySample={() => {
+        onGetStarted={() => {
+          resetReviewSelection();
           setShowHome(false);
-          setLayoutA(null);
-          setLayoutB(null);
-          setRevisionDiff(null);
-          setFindings([]);
-          setActiveScenario(null);
+        }}
+        onTrySample={() => {
+          resetReviewSelection();
+          setShowHome(false);
         }}
       />
     );
@@ -395,7 +442,7 @@ export default function App() {
         <header className="workspace-topbar">
           <div className="topbar-context">
             <span className="context-kicker">CURRENT REVIEW</span>
-            <strong>{activeScenario ? activeScenario.title : layoutB ? "Plan review" : "Demo scenarios"}</strong>
+            <strong>{activeScenario ? scenarioTitle(activeScenario) : layoutB ? "Plan review" : "Sample plans"}</strong>
           </div>
           <div className="topbar-actions">
             <button
@@ -409,7 +456,7 @@ export default function App() {
               }}
               disabled={busy}
             >
-              Create project
+              New review
             </button>
             <button
               className="button button-primary"
@@ -425,7 +472,7 @@ export default function App() {
               }}
               disabled={busy}
             >
-              Demo scenarios
+              Sample plans
             </button>
           </div>
         </header>
@@ -455,10 +502,7 @@ export default function App() {
                     : "All safety checks clear"}
                 </strong>
                 <span>
-                  Current plan · {findings.length} checks run
-                  {activeProfileId && (
-                    <> · Profile: {activeProfile?.name ?? activeProfileId} ({activeProfile?.verification_status ?? "ILLUSTRATIVE_UNVERIFIED"}) · Enabled: {(activeProfile?.enabled_rule_ids ?? ["R01", "R02", "R03", "R04", "R07"]).join(", ")} · Deferred: R05, R06, R08, R09, R10</>
-                  )}
+                  Current plan checked · {findings.length} checks completed · Example values only; this does not confirm code compliance.
                 </span>
               </div>
             </div>
@@ -466,6 +510,24 @@ export default function App() {
         </section>
 
         {(error || message) && <section className={`workspace-message${error ? " message-error" : ""}`} aria-live="polite"><span className="message-mark">{error ? "!" : "✓"}</span><p>{error || message}</p></section>}
+
+        {activeScenario?.scenario_id === "c03-single-plan" && (
+          <section className="prepared-example-callout" aria-label="Prepared safety example">
+            <div>
+              <p className="eyebrow">PREPARED EXAMPLE</p>
+              <strong>See how a helpful move can create a new issue</strong>
+              <p>A cabinet move clears one corridor but blocks another exit route. SafeRev checks the change and points out the new issue. This is a prepared example, not a live Agnes suggestion.</p>
+            </div>
+            <button
+              className="button button-quiet"
+              type="button"
+              disabled={busy}
+              onClick={openPreparedRegressionExample}
+            >
+              Open the prepared example
+            </button>
+          </section>
+        )}
 
         {layoutB ? (
           <>
@@ -496,7 +558,7 @@ export default function App() {
                 />
               </div>
               {layoutA && revisionDiff && (
-                <DiffList diff={revisionDiff} selectedChange={selectedChange} onSelectChange={handleSelectChange} />
+                <DiffList diff={revisionDiff} impactTrace={revisionDiff.impact_trace} selectedChange={selectedChange} onSelectChange={handleSelectChange} />
               )}
             </section>
 
@@ -516,7 +578,9 @@ export default function App() {
                   runLoading={agnesRunLoading}
                   error={agnesRunError}
                   onObjectiveChange={setObjective}
-                  onRunAgnes={handleRunAgnes}
+                  onRunAgnes={() => void handleRunAgnes()}
+                  onRunSeededDemo={() => void handleRunAgnes("scn-10-regression")}
+                  showSeededRegressionDemo={activeScenario?.scenario_id === "scn-10-regression"}
                   onClearError={() => setAgnesRunError(null)}
                 />
                 <VerificationView
@@ -527,9 +591,9 @@ export default function App() {
                   approveLoading={approveLoading}
                   runLoading={agnesRunLoading}
                   runError={agnesRunError}
-                  onRunAgnes={handleRunAgnes}
+                  onRunAgnes={() => void handleRunAgnes()}
                   onApproveDecision={handleApproveDecision}
-                  onRetryRun={handleRunAgnes}
+                  onRetryRun={() => void handleRunAgnes()}
                 />
               </div>
             </div>
@@ -538,9 +602,9 @@ export default function App() {
           <section className="welcome-workspace" aria-label="Curated demo scenarios">
             <div className="welcome-copy">
               <p className="eyebrow">CURATED DEMO SCENARIOS</p>
-              <h2>Choose a synthetic plan<br />scenario to inspect.</h2>
+              <h2>Choose a sample<br />plan to review.</h2>
               <p>
-                Select a curated scenario below or upload your own JSON plan. DXF import is deferred post-demo.
+                Choose a sample or upload a SafeRev plan file (.json). Other drawing formats are not supported in this demo.
               </p>
 
               {scenariosLoading && <p className="rg-muted-note">Loading demo scenarios…</p>}
@@ -553,27 +617,23 @@ export default function App() {
 
               {scenarios.length > 0 && (
                 <div className="rg-scenario-list" aria-label="Scenario chooser">
-                  {scenarios.map((scenario) => (
+                  {scenarios.filter((scenario) => scenario.scenario_id !== "scn-10-regression").map((scenario) => (
                     <article key={scenario.scenario_id} className="rg-subcard">
                       <div className="rg-row-between">
-                        <strong>{scenario.title}</strong>
+                        <strong>{scenarioTitle(scenario)}</strong>
                         <span className="rg-mono-meta">
-                          {scenario.supported_flow === "single_plan" ? "Single-plan flow" : "A/B revision flow"} · Plans {scenario.plan_labels.join(" → ")}
+                          {scenarioPlanLabel(scenario)}
                         </span>
                       </div>
-                      <p className="rg-body-copy">{scenario.description}</p>
-                      <p className="rg-muted-note"><strong>Purpose:</strong> {scenario.purpose}</p>
-                      <p className="rg-mono-meta">
-                        Profile: {scenario.profile_version_id} · Enabled: {scenario.enabled_rule_ids.join(", ")} · Deferred: {scenario.deferred_rule_ids.join(", ")}
-                      </p>
-                      <p className="rg-muted-note"><strong>Limitations:</strong> {scenario.limitations}</p>
+                      <p className="rg-body-copy">{scenarioDescription(scenario)}</p>
+                      <p className="rg-muted-note"><strong>About this demo:</strong> The plans and check values are examples, not official requirements. The results do not certify a real building. Other safety checks and drawing formats are not included.</p>
                       <button
                         className="button button-primary"
                         type="button"
                         disabled={busy}
                         onClick={() => void loadScenario(scenario)}
                       >
-                        Run {scenario.title}
+                        Open {scenarioTitle(scenario)}
                       </button>
                     </article>
                   ))}
