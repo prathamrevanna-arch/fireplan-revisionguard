@@ -105,32 +105,16 @@ def test_move_furn_to_room02_resolved(layout_b: LayoutDocument, config: RuleConf
     assert not verification.new_fail_keys
 
 
-# ── 3. Move FURN-012 to block DOOR-01 in CORR-01 → REGRESSION ─────────────
+# ── 3. A proposal cannot place furniture across a door ────────────────────
 
-def test_move_furn_to_corridor_regression(layout_b: LayoutDocument, config: RuleConfig):
-    """Using vB's complete findings as before, blocking DOOR-01 (dx=-4) adds EXIT_REACHABILITY:ROOM-01 → REGRESSION."""
-    before = run_all_rules(layout_b, config)
-    before_fails = {f.finding_key for f in before if f.status == "FAIL"}
-
+def test_move_furn_into_door_is_rejected(layout_b: LayoutDocument):
     action = ProposalAction(
         action="move_element", element_id="FURN-012", dx=-4.0, dy=0.0
     )
     result = apply_proposal(layout_b, action)
-    assert result.valid
-    assert result.working_copy is not None
-
-    after = run_all_rules(result.working_copy, config)
-    after_fails = {f.finding_key for f in after if f.status == "FAIL"}
-    assert "EXIT_REACHABILITY:ROOM-01" in (after_fails - before_fails)
-
-    verification = evaluate_verification(
-        target_finding_key="EXIT_OBSTRUCTION:ROUTE-01:FURN-012",
-        before_findings=before,
-        after_findings=after,
-        working_copy_version_id=result.working_copy.layout_version_id,
-    )
-    assert verification.status == "REGRESSION"
-    assert "EXIT_REACHABILITY:ROOM-01" in verification.new_fail_keys
+    assert result.valid is False
+    assert result.working_copy is None
+    assert "DOOR-01" in (result.error or "")
 
 
 # ── 4. Source layout immutability ─────────────────────────────────────────
@@ -159,7 +143,7 @@ def test_source_layout_immutability(
 
     # Apply second proposal
     action2 = ProposalAction(
-        action="move_element", element_id="FURN-012", dx=-4.0, dy=0.0
+        action="move_element", element_id="FURN-012", dx=-3.0, dy=0.0
     )
     result2 = apply_proposal(layout_b, action2)
     assert result2.valid

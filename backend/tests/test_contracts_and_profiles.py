@@ -251,10 +251,14 @@ def test_demo_scenarios_endpoint_profile_binding_and_fixture_validation(monkeypa
     resp = client.get("/api/v1/demo/scenarios")
     assert resp.status_code == 200
     items = resp.json()
-    assert len(items) == 2
+    assert len(items) == 3
 
     by_id = {item["scenario_id"]: item for item in items}
-    assert set(by_id.keys()) == {"c03-single-plan", "c03-ab-revision"}
+    assert set(by_id.keys()) == {
+        "c03-single-plan",
+        "c03-ab-revision",
+        "scn-10-regression",
+    }
 
     single = DemoScenario.model_validate(by_id["c03-single-plan"])
     assert single.supported_flow == "single_plan"
@@ -273,7 +277,7 @@ def test_demo_scenarios_endpoint_profile_binding_and_fixture_validation(monkeypa
     assert revision.layout_b_version_id == "fixture-c03-b"
     assert revision.plan_labels == ["A", "B"]
 
-    for sid in ("c03-single-plan", "c03-ab-revision"):
+    for sid in ("c03-single-plan", "c03-ab-revision", "scn-10-regression"):
         detail_resp = client.get(f"/api/v1/demo/scenarios/{sid}")
         assert detail_resp.status_code == 200
         detail = DemoScenarioDetail.model_validate(detail_resp.json())

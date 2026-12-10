@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.app.ai.context_builder import ProposalContext
@@ -119,7 +119,10 @@ def _build_messages(
         "Respond with a single valid JSON object matching ProposalAction and no extra text. "
         "All coordinates and distances are in meters. In the plan coordinate frame, positive x is right and positive y is up. "
         "The layout bounds are hard limits: the complete resulting geometry must remain inside them. "
-        "For a move, check every vertex after applying dx and dy. Make the explanation agree with the actual direction and values. "
+        "For any furniture or equipment move or rotation, the complete resulting shape must be covered by exactly one room or corridor polygon and must not intersect any other wall, door, exit, furniture, or equipment. "
+        "A shape merely inside the outer layout bounds is not sufficient. Use the room and corridor polygons in the supplied context to choose a destination with clear space around the whole item. "
+        "When clearing an obstruction from a corridor or exit route, prefer moving the item fully into a nearby room, away from doors, exits, and exit routes. "
+        "For a move, calculate dx and dy from the item's current coordinates to that destination, check every resulting vertex, and leave a small clearance from the destination boundary. Make the explanation agree with the actual direction and values. "
         "Allowed actions: move_element (dx, dy), rotate_element (angle_deg), "
         "remove_element (only if movable=true), "
         "flag_for_manual_redesign. "
@@ -145,7 +148,9 @@ def _build_messages(
                 "content": (
                     "The deterministic validator rejected that prior attempt: "
                     f"{validation_feedback}. Return a different valid proposal. "
-                    "Keep the entire resulting geometry inside the layout bounds. "
+                "Keep the complete resulting geometry inside the layout bounds and fully inside exactly one room or corridor. "
+                "It must not intersect any other wall, door, exit, furniture, equipment, or exit route. "
+                "Use the supplied room/corridor polygons to calculate a destination that contains the entire item, with clearance from its boundary; do not put the item outside all spaces or straddling a boundary. "
                     "Do not repeat the rejected output. If no safe automatic change fits, "
                     "use flag_for_manual_redesign. Return only ProposalAction JSON."
                 ),
@@ -166,15 +171,24 @@ class AgnesClient:
         jitter_fn: Callable[[float, float], float] = random.uniform,
         confirmed_free_quota: bool = True,
     ) -> None:
-        if api_key is None and "AGNES_API_KEY" not in os.environ:
+        if api_key is None:
             repo_root = Path(__file__).resolve().parents[3]
             dotenv_path = repo_root / ".env"
             if dotenv_path.exists():
-                load_dotenv(dotenv_path)
+                # Keep non-empty deployment environment values authoritative, but
+                # fall back to the local .env when the process inherited an empty
+                # AGNES_API_KEY (which load_dotenv does not overwrite by default).
+                if not os.environ.get("AGNES_API_KEY", "").strip():
+                    load_dotenv(dotenv_path)
+                if not os.environ.get("AGNES_API_KEY", "").strip():
+                    file_values = dotenv_values(dotenv_path)
+                    os.environ["AGNES_API_KEY"] = str(
+                        file_values.get("AGNES_API_KEY") or ""
+                    ).strip()
 
-        self._api_key = (
-            api_key if api_key is not None else os.environ.get("AGNES_API_KEY", "")
-        ).strip()
+            api_key = os.environ.get("AGNES_API_KEY", "")
+
+        self._api_key = api_key.strip()
         raw_base = (
             base_url
             if base_url is not None

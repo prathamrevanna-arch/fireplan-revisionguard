@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 from shapely.affinity import rotate, translate
+from shapely.geometry.base import BaseGeometry
 
 from backend.app.engine.geometry import (
     GeometryValidationError,
@@ -15,6 +16,10 @@ from backend.app.engine.geometry import (
 )
 from backend.app.models.layout import LayoutDocument
 from backend.app.models.verification import ApplyResult, ProposalAction
+
+_MOVABLE_PLAN_TYPES = {"furniture", "equipment"}
+_CONTAINER_TYPES = {"room", "corridor"}
+_COLLISION_TYPES = {"wall", "door", "furniture", "equipment", "exit"}
 
 
 def _has_extra_params(action: ProposalAction, allowed: set[str]) -> str | None:
@@ -33,6 +38,41 @@ def _require_finite(name: str, value: float | None) -> float:
     if value is None or isinstance(value, bool) or not math.isfinite(value):
         raise ValueError(f"Parameter '{name}' must be a finite number")
     return float(value)
+
+
+def _validate_movable_candidate(
+    layout: LayoutDocument,
+    target_id: str,
+    target_type: str,
+    movable: bool | None,
+    candidate: BaseGeometry,
+) -> str | None:
+    """Check blueprint containment and physical-clearance rules for a move/turn."""
+    if target_type not in _MOVABLE_PLAN_TYPES or movable is not True:
+        return "Only an explicitly movable furniture or equipment item can be moved or rotated."
+
+    containers = [
+        element
+        for element in layout.elements
+        if element.type in _CONTAINER_TYPES
+        and to_shapely(element.geometry).covers(candidate)
+    ]
+    if len(containers) != 1:
+        return (
+            f"Candidate geometry must lie fully within exactly one room or corridor; "
+            f"it is contained by {len(containers)}."
+        )
+
+    collisions = sorted(
+        element.id
+        for element in layout.elements
+        if element.id != target_id
+        and element.type in _COLLISION_TYPES
+        and to_shapely(element.geometry).intersects(candidate)
+    )
+    if collisions:
+        return "Candidate geometry overlaps another plan element: " + ", ".join(collisions)
+    return None
 
 
 def apply_proposal(
@@ -132,5 +172,21 @@ def apply_proposal(
         validated, warnings = validate_geometry(working_copy)
     except GeometryValidationError as exc:
         return ApplyResult(valid=False, error=str(exc))
+
+    if action.action in {"move_element", "rotate_element"}:
+        validated_target = next(
+            (el for el in validated.elements if el.id == action.element_id), None
+        )
+        if validated_target is None:
+            return ApplyResult(valid=False, error="The edited element disappeared during validation.")
+        candidate_error = _validate_movable_candidate(
+            validated,
+            validated_target.id,
+            validated_target.type,
+            validated_target.properties.movable,
+            to_shapely(validated_target.geometry),
+        )
+        if candidate_error:
+            return ApplyResult(valid=False, error=candidate_error)
 
     return ApplyResult(valid=True, working_copy=validated, warnings=warnings)

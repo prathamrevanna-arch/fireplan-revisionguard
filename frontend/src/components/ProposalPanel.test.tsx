@@ -68,11 +68,16 @@ function makeRun(overrides: Partial<AgnesRunResponse> = {}): AgnesRunResponse {
           warnings: [],
         },
         verification: {
+          verification_id: "ver-2",
           status: "RESOLVED",
           target_finding_key: finding.finding_key,
+          target_subject_id: "CORR-01",
           before_fail_keys: [finding.finding_key],
           after_fail_keys: [],
           new_fail_keys: [],
+          before_indeterminate_keys: [],
+          after_indeterminate_keys: [],
+          relevant_indeterminate_keys: [],
           indeterminate_keys: [],
           working_copy_version_id: "wc-2",
           summary: "Target finding resolved across all 5 enabled rules.",
@@ -93,11 +98,16 @@ function makeRun(overrides: Partial<AgnesRunResponse> = {}): AgnesRunResponse {
         reason: "Move into Room 2",
       },
       verification: {
+        verification_id: "ver-2",
         status: "RESOLVED",
         target_finding_key: finding.finding_key,
+        target_subject_id: "CORR-01",
         before_fail_keys: [finding.finding_key],
         after_fail_keys: [],
         new_fail_keys: [],
+        before_indeterminate_keys: [],
+        after_indeterminate_keys: [],
+        relevant_indeterminate_keys: [],
         indeterminate_keys: [],
         working_copy_version_id: "wc-2",
         summary: "Target finding resolved across all 5 enabled rules.",
@@ -166,7 +176,7 @@ describe("ProposalPanel server-owned Agnes run flow", () => {
     );
 
     expect(screen.queryByRole("button", { name: /Check this suggestion/i })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Suggest & verify fix/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Ask Agnes and check the suggestion/i }));
     expect(onRunAgnes).toHaveBeenCalledTimes(1);
   });
 
@@ -184,10 +194,10 @@ describe("ProposalPanel server-owned Agnes run flow", () => {
       />
     );
 
-    expect(screen.getByRole("button", { name: /Enter an objective to run Agnes/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Describe the change you want/i })).toBeDisabled();
   });
 
-  it("displays best candidate proposal, attempt feedback, and distinguishes transport retries from proposal attempts", () => {
+  it("displays the suggestion, outcome, and human-readable feedback", () => {
     render(
       <ProposalPanel
         selectedFinding={finding}
@@ -201,10 +211,10 @@ describe("ProposalPanel server-owned Agnes run flow", () => {
       />
     );
 
-    expect(screen.getByText(/Proposal attempts: 2 of 3 · Transport retries: 1/i)).toBeInTheDocument();
+    expect(screen.getByText(/Suggestions tried: 2 of 3/i)).toBeInTheDocument();
     expect(screen.getByText("Move it 1.50 m down")).toBeInTheDocument();
     expect(screen.getByText(/Element moves outside layout bounds\./i)).toBeInTheDocument();
-    expect(screen.getByText(/No after-assessment created for invalid or non-geometric attempt\./i)).toBeInTheDocument();
+    expect(screen.getByText(/SafeRev could not check this suggestion\. Your original plan was not changed\./i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Issue cleared/i })).toBeDisabled();
   });
 
@@ -242,7 +252,7 @@ describe("ProposalPanel server-owned Agnes run flow", () => {
     );
 
     expect(screen.getByRole("status")).toHaveTextContent(/This needs a designer/i);
-    expect(screen.getByRole("status")).toHaveTextContent(/MANUAL_REDESIGN_REQUIRED/i);
+    expect(screen.getByRole("status")).toHaveTextContent(/A designer should review this plan/i);
     expect(screen.queryByRole("button", { name: /Check this suggestion/i })).not.toBeInTheDocument();
   });
 });

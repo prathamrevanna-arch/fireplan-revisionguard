@@ -70,6 +70,26 @@ _SCENARIO_SPECS: tuple[_ScenarioSpec, ...] = (
             "Rules R05, R06, R08, R09, R10 and DXF import are deferred and not evaluated."
         ),
     ),
+    _ScenarioSpec(
+        scenario_id="scn-10-regression",
+        title="A helpful move creates a new obstruction",
+        description=(
+            "A storage cabinet narrows Corridor A. Moving it clears that corridor, "
+            "but places it across Route B. SafeRev must catch the new obstruction."
+        ),
+        purpose=(
+            "Show a deterministic harmful-proposal example: one target improves, "
+            "another enabled check regresses, and the candidate is not auto-approved."
+        ),
+        supported_flow="single_plan",
+        profile_version_id="saferev-demo-illustrative-v1",
+        layout_a_file=None,
+        layout_b_file="fixtures/layouts/scn10_regression_b.json",
+        limitations=(
+            "Synthetic curated fixture. The harmful move is a seeded example, not a live Agnes response. "
+            "Thresholds are illustrative and unverified; this is not a code-compliance determination."
+        ),
+    ),
 )
 
 

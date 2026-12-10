@@ -31,7 +31,12 @@ ROOT = Path(__file__).resolve().parents[2]
 def project(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "api.sqlite3")
     db.init_db()
-    return create_project(ProjectCreate(name="api-test"))["project_id"]
+    return create_project(
+        ProjectCreate(
+            name="api-test",
+            profile_version_id=SAFEREV_DEMO_ILLUSTRATIVE_V1.profile_version_id,
+        )
+    )["project_id"]
 
 
 def _upload(project_id: str, filename: str, version_label: str | None = None) -> dict:
@@ -50,6 +55,18 @@ def test_upload_compare_check_and_findings_round_trip(project):
     assert comparison["layout_a_version_id"] == saved_a["layout_version_id"]
     assert comparison["layout_b_version_id"] == saved_b["layout_version_id"]
     assert any(change["before_element_id"] == "FURN-012" for change in comparison["changes"])
+    assert "FURN-012" in comparison["impact_trace"]["changed_element_ids"]
+    assert {
+        item["rule_id"] for item in comparison["impact_trace"]["potentially_affected_rules"]
+    } >= {"R03", "R04", "R07"}
+    assert "Every enabled applicable rule" in comparison["impact_trace"]["full_evaluation_note"]
+    assert [item["rule_id"] for item in comparison["assessment"]["rule_evaluations"]] == [
+        "R01",
+        "R02",
+        "R03",
+        "R04",
+        "R07",
+    ]
 
     checked = check_project(
         project,
@@ -61,9 +78,12 @@ def test_upload_compare_check_and_findings_round_trip(project):
     assert all(finding["finding_id"] for finding in checked["findings"])
 
     loaded = get_findings(project, saved_b["layout_version_id"])
-    assert {f["finding_id"] for f in loaded["findings"]} == {
+    # Revision comparison performs its own complete assessment, so the project
+    # finding endpoint also contains the comparison-run findings. It must include
+    # the explicit check run, while preserving earlier run history.
+    assert {
         f["finding_id"] for f in checked["findings"]
-    }
+    } <= {f["finding_id"] for f in loaded["findings"]}
 
 
 def test_compare_requires_both_saved_versions(project):

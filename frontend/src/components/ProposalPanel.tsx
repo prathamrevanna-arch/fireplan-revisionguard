@@ -1,7 +1,7 @@
 import type { AgnesRunResponse, ProposalAction, RuleFinding } from "@shared/schema";
 import type { ApiError } from "../api/client";
 import { StatusBadge } from "./StatusBadge";
-import { elementLabel, findingCopy, findingTitle, readableError } from "../utils/presentation";
+import { elementLabel, findingCopy, findingKeyLabel, findingTitle, readableError } from "../utils/presentation";
 
 export interface ProposalPanelProps {
   selectedFinding: RuleFinding | null;
@@ -11,6 +11,8 @@ export interface ProposalPanelProps {
   error: ApiError | null;
   onObjectiveChange: (value: string) => void;
   onRunAgnes: () => void;
+  onRunSeededDemo?: () => void;
+  showSeededRegressionDemo?: boolean;
   onClearError: () => void;
 }
 
@@ -44,6 +46,36 @@ function actionLabel(action: ProposalAction["action"]): string {
   return labels[action];
 }
 
+function attemptStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    RESOLVED: "Issue cleared",
+    PARTIALLY_RESOLVED: "Improved, but still needs attention",
+    UNRESOLVED: "Issue remains",
+    REGRESSION: "Created a new issue",
+    INDETERMINATE: "Could not confirm the result",
+    INVALID_PROPOSAL: "Suggestion could not be used",
+    MANUAL_REDESIGN_REQUIRED: "Designer review needed",
+    PROVIDER_ERROR: "Agnes could not respond",
+  };
+  return labels[status] ?? "Needs review";
+}
+
+function readableAttemptFeedback(feedback: string): string {
+  const prefix = "New failing finding(s) introduced:";
+  if (feedback.startsWith(prefix)) {
+    return `This suggestion introduced a new issue: ${findingKeyLabel(feedback.slice(prefix.length).trim())}.`;
+  }
+  return readableError(feedback);
+}
+
+function readableStopReason(reason: string): string {
+  const prefix = "MANUAL_REDESIGN_REQUIRED:";
+  if (reason.startsWith(prefix)) {
+    return `A designer should review this plan. ${reason.slice(prefix.length).trim()}`;
+  }
+  return readableError(reason);
+}
+
 export function ProposalPanel({
   selectedFinding,
   objective,
@@ -52,6 +84,8 @@ export function ProposalPanel({
   error,
   onObjectiveChange,
   onRunAgnes,
+  onRunSeededDemo,
+  showSeededRegressionDemo = false,
   onClearError,
 }: ProposalPanelProps) {
   const bestCandidate = activeRun?.result ?? null;
@@ -69,12 +103,12 @@ export function ProposalPanel({
     <section className="rg-panel" aria-label="Suggested change">
       <div className="rg-panel-header">
         <div>
-          <p className="eyebrow">AI-ASSISTED OPTION</p>
+          <p className="eyebrow">AGNES SUGGESTION</p>
           <h2>Ask Agnes for a verified fix</h2>
         </div>
         {activeRun && (
           <span className="rg-mono-meta">
-            Proposal attempts: {activeRun.attempts.length} of 3 · Transport retries: {activeRun.total_transport_retries}
+            Suggestions tried: {activeRun.attempts.length} of 3
           </span>
         )}
       </div>
@@ -82,7 +116,7 @@ export function ProposalPanel({
       <div className="rg-panel-body">
         {!selectedFinding ? (
           <p className="rg-muted-note">
-            Choose a safety issue first. Agnes proposes a bounded edit and the server verifies all five enabled rules automatically.
+            Select a safety issue. Agnes suggests a change, then SafeRev checks whether it helps without creating another issue.
           </p>
         ) : (
           <>
@@ -101,7 +135,7 @@ export function ProposalPanel({
                 aria-label="Review objective"
                 value={objective}
                 onChange={(e) => onObjectiveChange(e.target.value)}
-                placeholder="Describe the change goal for Agnes…"
+                placeholder="What would you like Agnes to change?"
               />
             </label>
 
@@ -132,36 +166,50 @@ export function ProposalPanel({
             <button
               type="button"
               className="primary-button rg-full-width"
-              disabled={runLoading || targetAlreadyResolved || !objective.trim()}
+              disabled={runLoading || targetAlreadyResolved || selectedFinding.status !== "FAIL" || !objective.trim()}
               onClick={onRunAgnes}
             >
               {runLoading
-                ? "Running Agnes & 5-rule verification…"
+                ? "Asking Agnes and checking the plan…"
                 : targetAlreadyResolved
                 ? "Issue cleared"
+                : selectedFinding.status !== "FAIL"
+                ? "Choose an issue that needs attention"
                 : !objective.trim()
-                ? "Enter an objective to run Agnes"
+                ? "Describe the change you want"
                 : activeRun
                 ? "Run Agnes again"
-                : "Suggest & verify fix"}
+                : "Ask Agnes and check the suggestion"}
             </button>
+
+            {showSeededRegressionDemo &&
+              selectedFinding.finding_key === "CORRIDOR_CLEARANCE:CORR-A" && (
+                <button
+                  type="button"
+                  className="secondary-button rg-full-width"
+                  disabled={runLoading}
+                  onClick={onRunSeededDemo}
+                >
+                  See how one fix can create another issue
+                </button>
+              )}
 
             {activeRun?.stop_reason && !bestCandidate && (
               <div role="status" className="rg-alert rg-alert-warn">
                 <div className="rg-alert-title">
-                  {isManualRedesign ? "This needs a designer" : "Agnes stopped without a candidate"}
+                  {isManualRedesign ? "This needs a designer" : "Agnes couldn’t suggest a suitable change"}
                 </div>
-                <p>{activeRun.stop_reason}</p>
+                <p>{readableStopReason(activeRun.stop_reason)}</p>
               </div>
             )}
 
             {bestCandidate && bestProposal && (
               <div className="rg-subcard">
+                {activeRun?.seeded_demo && (
+                  <p className="rg-muted-note"><strong>Prepared example:</strong> this shows how one change can fix an issue but create another. It is not a live Agnes suggestion.</p>
+                )}
                 <div className="rg-row-between">
                   <StatusBadge status={bestCandidate.verification.status} />
-                  <span className="rg-mono-meta">
-                    Best candidate · profile {bestCandidate.profile_version_id}
-                  </span>
                 </div>
 
                 <dl className="rg-kv-list">
@@ -192,21 +240,17 @@ export function ProposalPanel({
 
             {activeRun && activeRun.attempts.length > 0 && (
               <div className="rg-history">
-                <p className="eyebrow">
-                  SERVER ATTEMPTS · {activeRun.attempts.length} · TRANSPORT RETRIES · {activeRun.total_transport_retries}
-                </p>
+                <p className="eyebrow">Suggestion history</p>
                 <ul className="rg-history-list">
                   {activeRun.attempts.map((attempt) => (
                     <li key={attempt.attempt_number} className="rg-subcard">
                       <div className="rg-row-between">
-                        <span className="rg-mono-key">Attempt {attempt.attempt_number} of 3</span>
-                        <span className="rg-mono-meta">
-                          {attempt.status} · transport retries: {attempt.transport_retries}
-                        </span>
+                        <span className="rg-mono-key">Suggestion {attempt.attempt_number} of 3</span>
+                        <span className="rg-mono-meta">{attemptStatusLabel(attempt.status)}</span>
                       </div>
-                      {attempt.feedback && <p className="rg-body-copy">{attempt.feedback}</p>}
+                      {attempt.feedback && <p className="rg-body-copy">{readableAttemptFeedback(attempt.feedback)}</p>}
                       {attempt.after_assessment === null && (
-                        <p className="rg-muted-note">No after-assessment created for invalid or non-geometric attempt.</p>
+                        <p className="rg-muted-note">SafeRev could not check this suggestion. Your original plan was not changed.</p>
                       )}
                     </li>
                   ))}

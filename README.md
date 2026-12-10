@@ -137,6 +137,10 @@ Verified offline replay output (`c03-single-plan` & `c03-ab-revision` against th
 | `c03-single-plan` | `single_plan` | `saferev-demo-illustrative-v1` | `CRITICAL_EGRESS_VIOLATION` | 5 / 5 (`R01` PASS, `R02` PASS, `R03` PASS, `R04` FAIL, `R07` FAIL) | `CORRIDOR_CLEARANCE:CORR-01`, `EXIT_OBSTRUCTION:ROUTE-01:FURN-012` | N/A (`single_plan`) | PASS (`fixtures/expected/c03_single_plan.assessment.json`) |
 | `c03-ab-revision` | `ab_revision` | `saferev-demo-illustrative-v1` | `CRITICAL_EGRESS_VIOLATION` | 5 / 5 (`R01` PASS, `R02` PASS, `R03` PASS, `R04` FAIL, `R07` FAIL) | `CORRIDOR_CLEARANCE:CORR-01`, `EXIT_OBSTRUCTION:ROUTE-01:FURN-012` | 8 total (1 `MODIFIED`: `FURN-012`, 7 `UNCHANGED`) | PASS (`fixtures/expected/c03_ab_revision_b.assessment.json`) |
 
+### Curated regression walkthrough (not a live Agnes result)
+
+The optional `scn-10-regression` scenario starts with movable `FURN-012` narrowing `CORR-A` and blocking `ROUTE-A`. Its clearly labelled **Play curated regression example** action applies one fixed move that clears `CORR-A` but places the cabinet across `ROUTE-B`. SafeRev runs the complete enabled rule set on that working copy and reports the new `EXIT_OBSTRUCTION:ROUTE-B:FURN-012` as a regression. This proposal is seeded fixture data, not a response from Agnes; it is not included in the C03 frozen-parity table or in measured human/live-Agnes metrics.
+
 ### Manual baseline & interactive SafeRev evidence table
 
 Measurements below reflect only verified offline facts; human manual-baseline timing, manual accuracy counts, and live Agnes API run observations are explicitly marked **`Not measured`** until collected by the team (see [Practice and recall effects note](#baseline-method-manual-five-rule-review-v1) before interpreting any future timing column).

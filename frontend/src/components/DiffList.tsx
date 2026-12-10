@@ -1,8 +1,9 @@
-import type { DiffEntry, RevisionDiff } from "@shared/schema";
+import type { DiffEntry, RevisionDiff, RevisionImpactTrace } from "@shared/schema";
 import { elementLabel } from "../utils/presentation";
 
 export interface DiffListProps {
   diff: RevisionDiff;
+  impactTrace?: RevisionImpactTrace;
   selectedChange?: DiffEntry | null;
   onSelectChange?: (change: DiffEntry) => void;
   className?: string;
@@ -15,6 +16,14 @@ const STATUS_LABEL: Record<string, string> = {
   RELOCATED: "Moved",
   UNCHANGED: "No change",
   UNCERTAIN: "Needs review",
+};
+
+const RULE_LABEL: Record<string, string> = {
+  R01: "Units and plan bounds",
+  R02: "Plan geometry",
+  R03: "Exit reachability",
+  R04: "Corridor clearance",
+  R07: "Exit-route obstruction",
 };
 
 function countLabel(status: string, count: number): string {
@@ -49,7 +58,7 @@ function changeExplanation(change: DiffEntry): string {
   }
 }
 
-export function DiffList({ diff, selectedChange = null, onSelectChange, className }: DiffListProps) {
+export function DiffList({ diff, impactTrace, selectedChange = null, onSelectChange, className }: DiffListProps) {
   const selectedKey = selectedChange ? changeKey(selectedChange) : null;
   const counts = diff.changes.reduce<Record<string, number>>((result, change) => {
     result[change.status] = (result[change.status] ?? 0) + 1;
@@ -66,6 +75,24 @@ export function DiffList({ diff, selectedChange = null, onSelectChange, classNam
           {diff.changes.length === 0 && <span className="diff-list-count">No changes found</span>}
         </div>
       </header>
+      {impactTrace && (
+        <section className="diff-impact" aria-label="Checks that may be affected">
+          <p className="diff-impact-title">Checks that may be affected</p>
+          {impactTrace.potentially_affected_rules.length === 0 ? (
+            <p className="diff-impact-empty">No enabled checks were linked to these changes.</p>
+          ) : (
+            <ul className="diff-impact-list">
+              {impactTrace.potentially_affected_rules.map((impact) => (
+                <li key={impact.rule_id}>
+                  <strong>{RULE_LABEL[impact.rule_id] ?? impact.rule_id}</strong>
+                  <span>{impact.reasons.join(" ")}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="diff-impact-note">SafeRev checks the whole current plan, even when only part of it changed.</p>
+        </section>
+      )}
       {diff.changes.length === 0 ? (
         <p className="diff-list-empty">No differences were found between these versions.</p>
       ) : (

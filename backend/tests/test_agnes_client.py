@@ -6,6 +6,7 @@ from uuid import NAMESPACE_URL, uuid5
 import httpx
 import pytest
 
+import backend.app.ai.agnes_client as agnes_client_module
 from backend.app.ai.agnes_client import (
     AGNES_MODEL,
     AgnesClient,
@@ -19,6 +20,19 @@ from backend.tests.mocks import default_rule_config
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures" / "layouts"
+
+
+def test_blank_process_key_falls_back_to_repository_env(monkeypatch):
+    monkeypatch.setenv("AGNES_API_KEY", "  ")
+    monkeypatch.setattr(
+        agnes_client_module,
+        "dotenv_values",
+        lambda _path: {"AGNES_API_KEY": "local-test-key"},
+    )
+
+    client = AgnesClient()
+
+    assert client._api_key == "local-test-key"
 
 
 def _sample_context():
@@ -67,6 +81,9 @@ def test_agnes_client_success_and_free_quota_logging(caplog):
         body = json.loads(request.content.decode("utf-8"))
         seen_models.append(body["model"])
         seen_max_tokens.append(body["max_tokens"])
+        system_message = body["messages"][0]["content"]
+        assert "covered by exactly one room or corridor polygon" in system_message
+        assert "calculate dx and dy from the item's current coordinates" in system_message
         assert request.headers["Authorization"] == "Bearer secret-key-xyz"
         return _ok_response(
             json.dumps(
