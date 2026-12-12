@@ -7,10 +7,12 @@ import type {
   AssessmentResult,
   DemoScenario,
   DemoScenarioDetail,
+  DiffEntry,
   LayoutDocument,
   ProfileVersion,
   ProposalAction,
   ProposalVerificationResponse,
+  RevisionImpactTrace,
   RevisionDiff,
   RuleConfig,
   RuleEvaluation,
@@ -58,6 +60,8 @@ export interface LayoutUploadResponse {
 
 export interface CompareResponse extends RevisionDiff {
   diff_id: string;
+  impact_trace: RevisionImpactTrace;
+  assessment: AnalysisRunResponse;
 }
 
 export interface CheckResponse {
@@ -90,6 +94,7 @@ export interface AgnesRunRequest {
   targetFindingKey: string;
   objective: string;
   profileVersionId: string;
+  demoSeed?: "scn-10-regression";
 }
 
 export interface ProjectReportResponse {
@@ -100,6 +105,14 @@ export interface ProjectReportResponse {
   layout_a_version_id: string | null;
   layout_b_version_id: string | null;
   findings: RuleFinding[];
+  revision_comparisons: Array<{
+    diff_id: string;
+    layout_a_version_id: string;
+    layout_b_version_id: string;
+    changes: DiffEntry[];
+    impact_trace: RevisionImpactTrace;
+    created_at: string;
+  }>;
   proposals: Array<{
     proposal_id: string;
     finding_id: string;
@@ -211,7 +224,8 @@ export const apiClient = {
   compareProject(
     projectId: string,
     layoutAVersionId?: string | null,
-    layoutBVersionId?: string | null
+    layoutBVersionId?: string | null,
+    profileVersionId?: string | null
   ): Promise<CompareResponse> {
     return requestJson<CompareResponse>(
       `/projects/${encodeURIComponent(projectId)}/compare`,
@@ -220,6 +234,7 @@ export const apiClient = {
         body: JSON.stringify({
           layout_a_version_id: layoutAVersionId ?? null,
           layout_b_version_id: layoutBVersionId ?? null,
+          profile_version_id: profileVersionId ?? null,
         }),
       }
     );
@@ -275,6 +290,7 @@ export const apiClient = {
         target_finding_key: request.targetFindingKey,
         objective: request.objective,
         profile_version_id: request.profileVersionId,
+        ...(request.demoSeed ? { demo_seed: request.demoSeed } : {}),
       }),
     });
   },

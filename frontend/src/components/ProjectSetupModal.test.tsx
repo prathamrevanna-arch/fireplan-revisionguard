@@ -83,26 +83,26 @@ describe("ProjectSetupModal", () => {
       />
     );
 
-    const fileInput = screen.getByLabelText(/Choose LayoutDocument/i);
+    const fileInput = screen.getByLabelText(/Choose plan file/i);
     const file = new File([JSON.stringify(validPlan)], "plan.json", {
       type: "application/json",
     });
     fireEvent.change(fileInput, { target: { files: [file] } });
 
     await waitFor(() => {
-      expect(screen.getByText(/Current plan ready \(single-plan-v1\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Current plan ready/i)).toBeInTheDocument();
     });
 
     // Submitting without explicit profile selection fails cleanly
     fireEvent.click(screen.getByRole("button", { name: /Create review/i }));
     expect(onCreateAndUpload).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent(/Select an assessment profile/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Choose the safety check settings/i);
 
-    fireEvent.change(screen.getByLabelText(/Assessment profile/i), {
+    fireEvent.change(screen.getByLabelText(/Safety check settings/i), {
       target: { value: "saferev-demo-illustrative-v1" },
     });
     expect(screen.queryByLabelText(/Minimum door width/i)).not.toBeInTheDocument();
-    expect(screen.getByLabelText(/Active profile thresholds/i)).toHaveTextContent(/1\.2\s*m/i);
+    expect(screen.getByLabelText(/Demo check settings/i)).toHaveTextContent(/1\.2\s*m/i);
     fireEvent.click(screen.getByRole("button", { name: /Create review/i }));
 
     expect(onCreateAndUpload).toHaveBeenCalledTimes(1);
@@ -129,20 +129,20 @@ describe("ProjectSetupModal", () => {
     );
 
     expect(
-      screen.getByText(/SafeRev LayoutDocument JSON file/i)
+      screen.getByText(/Upload one SafeRev plan file/i)
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Branching T\/Y corridors must be split into non-overlapping mapped corridor segments/i)
+      screen.getByText(/Complex branching corridors may need a reviewer to confirm the result/i)
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Arbitrary JSON schemas, DXF files, and deferred rules/i)
+      screen.getByText(/other file formats are not supported in this demo/i)
     ).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Assessment profile/i), {
+    fireEvent.change(screen.getByLabelText(/Safety check settings/i), {
       target: { value: "saferev-demo-illustrative-v1" },
     });
 
-    const fileInput = screen.getByLabelText(/Choose LayoutDocument/i);
+    const fileInput = screen.getByLabelText(/Choose plan file/i);
 
     const badJsonFile = new File(["{not json"], "broken.json", {
       type: "application/json",
@@ -159,7 +159,7 @@ describe("ProjectSetupModal", () => {
     );
     fireEvent.change(fileInput, { target: { files: [incompleteFile] } });
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/missing or invalid units, bounds/i);
+      expect(screen.getByRole("alert")).toHaveTextContent(/This file is missing information SafeRev needs/i);
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Create review/i }));
@@ -172,7 +172,7 @@ describe("ProjectSetupModal", () => {
     );
     fireEvent.change(fileInput, { target: { files: [nonMetricFile] } });
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/Unsupported normalized units "ft"/i);
+      expect(screen.getByRole("alert")).toHaveTextContent(/Convert it to metres before uploading/i);
     });
 
     const missingTransformFile = new File(
@@ -191,7 +191,7 @@ describe("ProjectSetupModal", () => {
     );
     fireEvent.change(fileInput, { target: { files: [missingTransformFile] } });
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/missing or invalid transform/i);
+      expect(screen.getByRole("alert")).toHaveTextContent(/This file is missing information SafeRev needs/i);
     });
 
     const boolCoordFile = new File(
@@ -350,7 +350,7 @@ describe("ProjectSetupModal", () => {
     );
     fireEvent.change(fileInput, { target: { files: [validAllKindsFile] } });
     await waitFor(() => {
-      expect(screen.getByText(/Current plan ready \(all-kinds-valid\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Current plan ready/i)).toBeInTheDocument();
     });
   });
 
@@ -366,11 +366,11 @@ describe("ProjectSetupModal", () => {
       />
     );
 
-    fireEvent.change(screen.getByLabelText(/Assessment profile/i), {
+    fireEvent.change(screen.getByLabelText(/Safety check settings/i), {
       target: { value: "saferev-demo-illustrative-v1" },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Compare two plans/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Compare earlier and current plans/i }));
 
     const fileA = new File(
       [JSON.stringify({ ...validPlan, layout_version_id: "plan-a", version_label: "A" })],
@@ -383,10 +383,10 @@ describe("ProjectSetupModal", () => {
       { type: "application/json" }
     );
 
-    fireEvent.change(screen.getByLabelText(/Choose earlier LayoutDocument/i), {
+    fireEvent.change(screen.getByLabelText(/Choose earlier plan/i), {
       target: { files: [fileA] },
     });
-    fireEvent.change(screen.getByLabelText(/Choose current LayoutDocument/i), {
+    fireEvent.change(screen.getByLabelText(/Choose current plan/i), {
       target: { files: [fileB] },
     });
 

@@ -114,13 +114,13 @@ function validateElements(value: unknown): { missing: boolean; detail: string | 
     }
     const trimmedId = el.id.trim();
     if (seenIds.has(trimmedId)) {
-      return { missing: false, detail: `Duplicate element ID "${trimmedId}" in LayoutDocument elements.` };
+      return { missing: false, detail: "Two plan items use the same name. Give each item a different name and try again." };
     }
     seenIds.add(trimmedId);
     if (typeof el.type !== "string" || !VALID_ELEMENT_TYPES.has(el.type)) {
       return {
         missing: false,
-        detail: `Element "${trimmedId}" has unsupported type "${String(el.type)}". Supported types: wall, room, corridor, door, furniture, equipment, exit, exit_route.`,
+        detail: "A plan item has a type SafeRev does not recognize. Use a room, corridor, door, exit, wall, furniture, or equipment.",
       };
     }
     const geomError = validateGeometrySpec(el.geometry, trimmedId);
@@ -133,11 +133,11 @@ function validateElements(value: unknown): { missing: boolean; detail: string | 
 
 function validateLayoutJson(parsed: unknown): string | null {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return "The file must contain a SafeRev LayoutDocument JSON object.";
+    return "This file is not a SafeRev plan. Choose a plan exported in SafeRev's JSON format.";
   }
   const doc = parsed as Record<string, unknown>;
   if (typeof doc.units === "string" && doc.units.trim() && doc.units !== "m") {
-    return `Unsupported normalized units "${doc.units}": SafeRev LayoutDocument JSON requires normalized metric units ("m").`;
+    return "This plan uses units SafeRev cannot read yet. Convert it to metres before uploading.";
   }
   const missing: string[] = [];
   if (typeof doc.layout_version_id !== "string" || !doc.layout_version_id.trim()) {
@@ -172,7 +172,7 @@ function validateLayoutJson(parsed: unknown): string | null {
     missing.push("elements");
   }
   if (missing.length > 0) {
-    return `Incomplete SafeRev LayoutDocument JSON: missing or invalid ${missing.join(", ")}. Arbitrary JSON schemas and DXF files are not supported.`;
+    return "This file is missing information SafeRev needs. Upload a SafeRev plan file with its size, units, and plan items.";
   }
   if (elementsCheck.detail) {
     return elementsCheck.detail;
@@ -231,7 +231,7 @@ export function ProjectSetupModal({
     setParseError(null);
 
     if (!selectedProfileId) {
-      setParseError("Select an assessment profile before creating the review.");
+      setParseError("Choose the safety check settings before creating the review.");
       return;
     }
 
@@ -279,8 +279,8 @@ export function ProjectSetupModal({
             <h2>Create a plan review</h2>
             <p className="rg-muted-note">
               {mode === "single"
-                ? "Upload one SafeRev LayoutDocument JSON file for the five scoped checks (R01, R02, R03, R04, R07). Branching T/Y corridors must be split into non-overlapping mapped corridor segments or supplied with a complete spine; otherwise R04 may be INDETERMINATE. Arbitrary JSON schemas, DXF files, and deferred rules (R05, R06, R08, R09, R10) are not supported."
-                : "Upload two SafeRev LayoutDocument JSON files to compare an earlier and current layout. Branching T/Y corridors must be split into non-overlapping mapped corridor segments or supplied with a complete spine; otherwise R04 may be INDETERMINATE. Arbitrary JSON schemas, DXF files, and deferred rules (R05, R06, R08, R09, R10) are not supported."}
+                ? "Upload one SafeRev plan file (.json) to check its measurements, shapes, paths to exits, corridor width, and blocked exit routes. Use a plan prepared for SafeRev; other file formats are not supported in this demo. Complex branching corridors may need a reviewer to confirm the result."
+                : "Upload two SafeRev plan files (.json) to compare an earlier and current plan. SafeRev highlights changes and checks the whole current plan. Use plans prepared for SafeRev; other file formats are not supported in this demo."}
             </p>
           </div>
           <button
@@ -310,7 +310,7 @@ export function ProjectSetupModal({
                 setParseError(null);
               }}
             >
-              Single plan check
+              Check one plan
             </button>
             <button
               type="button"
@@ -321,7 +321,7 @@ export function ProjectSetupModal({
                 setParseError(null);
               }}
             >
-              Compare two plans (A / B)
+              Compare earlier and current plans
             </button>
           </div>
 
@@ -336,50 +336,50 @@ export function ProjectSetupModal({
           </label>
 
           <label className="dxf-field">
-            <span>Assessment profile</span>
+            <span>Safety check settings</span>
             <select
-              aria-label="Assessment profile"
+              aria-label="Safety check settings"
               value={selectedProfileId}
               onChange={(e) => {
                 setSelectedProfileId(e.target.value);
                 setParseError(null);
               }}
             >
-              <option value="">Select an assessment profile…</option>
+              <option value="">Select demo settings…</option>
               {profiles.map((profile) => (
                 <option key={profile.profile_version_id} value={profile.profile_version_id}>
-                  {profile.name} ({profile.profile_version_id})
+                  {profile.name === "SafeRev Demo Illustrative v1" ? "SafeRev demonstration settings" : profile.name}
                 </option>
               ))}
             </select>
           </label>
 
           {selectedProfile && (
-            <div className="rg-subcard" aria-label="Active profile thresholds">
+            <div className="rg-subcard" aria-label="Demo check settings">
               <div className="rg-row-between">
-                <strong>{selectedProfile.name}</strong>
-                <span className="rg-mono-meta">{selectedProfile.verification_status}</span>
+                <strong>Example check settings</strong>
+                <span className="rg-mono-meta">Demonstration only</span>
               </div>
-              <p className="rg-mono-meta">
-                Enabled rules: {selectedProfile.enabled_rule_ids.join(", ")} · Deferred in this demo: R05, R06, R08, R09, R10
+              <p className="rg-muted-note">
+                Included checks: plan size, valid shapes, paths to exits, corridor width, and blocked exit routes. Other checks are not included in this demo.
               </p>
               <dl className="rg-kv-list">
                 <div>
-                  <dt>Plan extent range (R01)</dt>
+                  <dt>Allowed plan size</dt>
                   <dd>{selectedProfile.rule_config.min_plan_extent_m}–{selectedProfile.rule_config.max_plan_extent_m} m</dd>
                 </div>
                 <div>
-                  <dt>Minimum clear corridor width (R04)</dt>
+                  <dt>Minimum clear corridor width</dt>
                   <dd>
-                    {selectedProfile.rule_config.min_corridor_clearance_m} m (critical ratio {selectedProfile.rule_config.critical_width_ratio})
+                    {selectedProfile.rule_config.min_corridor_clearance_m} m
                   </dd>
                 </div>
                 <div>
-                  <dt>Exit route clearance buffer (R07)</dt>
+                  <dt>Exit route clearance</dt>
                   <dd>{selectedProfile.rule_config.exit_route_buffer_m} m</dd>
                 </div>
               </dl>
-              <p className="rg-muted-note">Read-only profile thresholds; these illustrative values do not certify code compliance.</p>
+              <p className="rg-muted-note">These example values are not official building requirements and do not certify that a building is safe. With a 0 m route buffer, touching a route is flagged; a small gap is not.</p>
             </div>
           )}
 
@@ -388,8 +388,8 @@ export function ProjectSetupModal({
               <label className="dxf-file-button">
                 <span>
                   {singleLayout
-                    ? `Current plan ready (${singleLayout.layout_version_id})`
-                    : "Choose LayoutDocument (.json)"}
+                    ? "Current plan ready"
+                    : "Choose plan file (.json)"}
                 </span>
                 <input
                   type="file"
@@ -401,7 +401,7 @@ export function ProjectSetupModal({
           ) : (
             <div className="rg-upload-grid">
               <label className="dxf-file-button">
-                <span>{layoutA ? "Earlier plan ready" : "Choose earlier LayoutDocument (.json)"}</span>
+                <span>{layoutA ? "Earlier plan ready" : "Choose earlier plan (.json)"}</span>
                 <input
                   type="file"
                   accept=".json,application/json"
@@ -409,7 +409,7 @@ export function ProjectSetupModal({
                 />
               </label>
               <label className="dxf-file-button">
-                <span>{layoutB ? "Current plan ready" : "Choose current LayoutDocument (.json)"}</span>
+                <span>{layoutB ? "Current plan ready" : "Choose current plan (.json)"}</span>
                 <input
                   type="file"
                   accept=".json,application/json"

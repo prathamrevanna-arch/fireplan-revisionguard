@@ -23,3 +23,20 @@ class RevisionDiff(BaseModel):
     layout_a_version_id: str
     layout_b_version_id: str
     changes: list[DiffEntry]
+
+
+class RuleImpact(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rule_id: str
+    changed_element_ids: list[str]
+    reasons: list[str]
+
+
+class RevisionImpactTrace(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    changed_element_ids: list[str]
+    potentially_affected_rules: list[RuleImpact]
+    full_evaluation_note: str = (
+        "The impact trace is explanatory. Every enabled applicable rule is run "
+        "against the complete current plan."
+    )

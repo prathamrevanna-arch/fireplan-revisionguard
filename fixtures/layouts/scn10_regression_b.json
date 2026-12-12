@@ -1,0 +1,21 @@
+{
+  "layout_version_id": "fixture-scn10-regression-b",
+  "version_label": "B",
+  "units": "m",
+  "source_units": "m",
+  "unit_resolution_status": "DECLARED",
+  "transform": {"scale_factor_to_m": 1.0, "origin_offset_m": [0.0, 0.0], "rotation_deg": 0.0, "is_mirrored": false},
+  "bounds": [0, 0, 18, 4],
+  "warnings": [],
+  "elements": [
+    {"id":"ROOM-A","type":"room","geometry":{"kind":"polygon","coordinates":[[[0,0],[4,0],[4,4],[0,4],[0,0]]]},"properties":{"name":"Room A"}},
+    {"id":"CORR-A","type":"corridor","geometry":{"kind":"polygon","coordinates":[[[4,1],[10,1],[10,3],[4,3],[4,1]]]},"properties":{"name":"Corridor A","spine":[[4,2],[10,2]]}},
+    {"id":"ROOM-B","type":"room","geometry":{"kind":"polygon","coordinates":[[[10,0],[18,0],[18,4],[10,4],[10,0]]]},"properties":{"name":"Room B"}},
+    {"id":"DOOR-A","type":"door","geometry":{"kind":"linestring","coordinates":[[4,1.5],[4,2.5]]},"properties":{"width_m":1,"connects":["ROOM-A","CORR-A"]}},
+    {"id":"DOOR-B","type":"door","geometry":{"kind":"linestring","coordinates":[[10,1.5],[10,2.5]]},"properties":{"width_m":1,"connects":["CORR-A","ROOM-B"]}},
+    {"id":"EXIT-A","type":"exit","geometry":{"kind":"point","coordinates":[10,2]},"properties":{"name":"Exit A"}},
+    {"id":"ROUTE-A","type":"exit_route","geometry":{"kind":"polygon","coordinates":[[[7,1],[10,1],[10,3],[7,3],[7,1]]]},"properties":{"name":"Route A"}},
+    {"id":"ROUTE-B","type":"exit_route","geometry":{"kind":"polygon","coordinates":[[[11,1],[15,1],[15,3],[11,3],[11,1]]]},"properties":{"name":"Route B"}},
+    {"id":"FURN-012","type":"furniture","geometry":{"kind":"polygon","coordinates":[[[8,1.2],[9.5,1.2],[9.5,2.8],[8,2.8],[8,1.2]]]},"properties":{"name":"Storage cabinet","movable":true}}
+  ]
+}

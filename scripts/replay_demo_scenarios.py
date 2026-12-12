@@ -27,6 +27,7 @@ from backend.app.models.layout import AssessmentResult
 EXPECTED_FILES: dict[str, Path] = {
     "c03-single-plan": REPO_ROOT / "fixtures" / "expected" / "c03_single_plan.assessment.json",
     "c03-ab-revision": REPO_ROOT / "fixtures" / "expected" / "c03_ab_revision_b.assessment.json",
+    "scn-10-regression": REPO_ROOT / "fixtures" / "expected" / "scn10_regression_b.assessment.json",
 }
 
 

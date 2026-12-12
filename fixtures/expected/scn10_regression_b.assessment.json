@@ -1,0 +1,1489 @@
+{
+  "layout_version_id": "fixture-scn10-regression-b",
+  "profile_version_id": "saferev-demo-illustrative-v1",
+  "outcome": "CRITICAL_EGRESS_VIOLATION",
+  "rule_evaluations": [
+    {
+      "rule_id": "R01",
+      "status": "PASS",
+      "not_evaluated_reason": null,
+      "findings": [
+        {
+          "finding_id": "3286a307-1f29-5902-a39d-8cd3a44e538d",
+          "finding_key": "UNITS_VALIDATION:PLAN_EXTENT",
+          "rule_id": "R01",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [],
+          "measured_value": 18.0,
+          "required_value": 100.0,
+          "unit": "m",
+          "pinch_point": null,
+          "evidence_geometry": [],
+          "evidence_metrics": {
+            "source_units": "m",
+            "unit_resolution_status": "DECLARED",
+            "scale_factor_to_m": 1.0,
+            "plan_extent_m": 18.0
+          },
+          "explanation": "Source units 'm' (DECLARED) and plan extent 18.000 m are valid.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        }
+      ],
+      "subject_results": [
+        {
+          "subject_id": "LAYOUT",
+          "status": "PASS",
+          "finding_keys": [
+            "UNITS_VALIDATION:PLAN_EXTENT"
+          ]
+        }
+      ]
+    },
+    {
+      "rule_id": "R02",
+      "status": "PASS",
+      "not_evaluated_reason": null,
+      "findings": [
+        {
+          "finding_id": "6cc8dac8-e0b7-5199-83c7-375c081548a3",
+          "finding_key": "GEOMETRY_VALIDATION:ROOM-A:VALID",
+          "rule_id": "R02",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "ROOM-A"
+          ],
+          "measured_value": 16.0,
+          "required_value": 0.01,
+          "unit": "m2",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "element_geometry",
+              "geometry": {
+                "kind": "polygon",
+                "coordinates": [
+                  [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      4,
+                      0
+                    ],
+                    [
+                      4,
+                      4
+                    ],
+                    [
+                      0,
+                      4
+                    ],
+                    [
+                      0,
+                      0
+                    ]
+                  ]
+                ]
+              },
+              "element_ids": [
+                "ROOM-A"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "geometry_kind": "polygon",
+            "repaired": false
+          },
+          "explanation": "Element ROOM-A (polygon) geometry is valid.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        },
+        {
+          "finding_id": "c95ee2c0-dd8e-5b05-8e20-d13a2ce6eb6d",
+          "finding_key": "GEOMETRY_VALIDATION:CORR-A:VALID",
+          "rule_id": "R02",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "CORR-A"
+          ],
+          "measured_value": 12.0,
+          "required_value": 0.01,
+          "unit": "m2",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "element_geometry",
+              "geometry": {
+                "kind": "polygon",
+                "coordinates": [
+                  [
+                    [
+                      4,
+                      1
+                    ],
+                    [
+                      10,
+                      1
+                    ],
+                    [
+                      10,
+                      3
+                    ],
+                    [
+                      4,
+                      3
+                    ],
+                    [
+                      4,
+                      1
+                    ]
+                  ]
+                ]
+              },
+              "element_ids": [
+                "CORR-A"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "geometry_kind": "polygon",
+            "repaired": false
+          },
+          "explanation": "Element CORR-A (polygon) geometry is valid.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        },
+        {
+          "finding_id": "1ad3b5d6-42c4-5692-ba59-b257ebc92b6b",
+          "finding_key": "GEOMETRY_VALIDATION:ROOM-B:VALID",
+          "rule_id": "R02",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "ROOM-B"
+          ],
+          "measured_value": 32.0,
+          "required_value": 0.01,
+          "unit": "m2",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "element_geometry",
+              "geometry": {
+                "kind": "polygon",
+                "coordinates": [
+                  [
+                    [
+                      10,
+                      0
+                    ],
+                    [
+                      18,
+                      0
+                    ],
+                    [
+                      18,
+                      4
+                    ],
+                    [
+                      10,
+                      4
+                    ],
+                    [
+                      10,
+                      0
+                    ]
+                  ]
+                ]
+              },
+              "element_ids": [
+                "ROOM-B"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "geometry_kind": "polygon",
+            "repaired": false
+          },
+          "explanation": "Element ROOM-B (polygon) geometry is valid.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        },
+        {
+          "finding_id": "327d16f0-d0e4-545e-a9f7-b52416ae8a70",
+          "finding_key": "GEOMETRY_VALIDATION:DOOR-A:VALID",
+          "rule_id": "R02",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "DOOR-A"
+          ],
+          "measured_value": 1.0,
+          "required_value": 0.0,
+          "unit": "m",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "element_geometry",
+              "geometry": {
+                "kind": "linestring",
+                "coordinates": [
+                  [
+                    4,
+                    1.5
+                  ],
+                  [
+                    4,
+                    2.5
+                  ]
+                ]
+              },
+              "element_ids": [
+                "DOOR-A"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "geometry_kind": "linestring",
+            "repaired": false
+          },
+          "explanation": "Element DOOR-A (linestring) geometry is valid.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        },
+        {
+          "finding_id": "eb955cf9-82df-5aa5-a3a1-8f733097489e",
+          "finding_key": "GEOMETRY_VALIDATION:DOOR-B:VALID",
+          "rule_id": "R02",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "DOOR-B"
+          ],
+          "measured_value": 1.0,
+          "required_value": 0.0,
+          "unit": "m",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "element_geometry",
+              "geometry": {
+                "kind": "linestring",
+                "coordinates": [
+                  [
+                    10,
+                    1.5
+                  ],
+                  [
+                    10,
+                    2.5
+                  ]
+                ]
+              },
+              "element_ids": [
+                "DOOR-B"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "geometry_kind": "linestring",
+            "repaired": false
+          },
+          "explanation": "Element DOOR-B (linestring) geometry is valid.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        },
+        {
+          "finding_id": "e44e1cf4-1c19-5629-8c40-4479b442bb7c",
+          "finding_key": "GEOMETRY_VALIDATION:EXIT-A:VALID",
+          "rule_id": "R02",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "EXIT-A"
+          ],
+          "measured_value": 0.0,
+          "required_value": 0.0,
+          "unit": "m",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "element_geometry",
+              "geometry": {
+                "kind": "point",
+                "coordinates": [
+                  10,
+                  2
+                ]
+              },
+              "element_ids": [
+                "EXIT-A"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "geometry_kind": "point",
+            "repaired": false
+          },
+          "explanation": "Element EXIT-A (point) geometry is valid.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        },
+        {
+          "finding_id": "41da36f5-cfd5-5ad9-86f4-e37c56cab76d",
+          "finding_key": "GEOMETRY_VALIDATION:ROUTE-A:VALID",
+          "rule_id": "R02",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "ROUTE-A"
+          ],
+          "measured_value": 6.0,
+          "required_value": 0.01,
+          "unit": "m2",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "element_geometry",
+              "geometry": {
+                "kind": "polygon",
+                "coordinates": [
+                  [
+                    [
+                      7,
+                      1
+                    ],
+                    [
+                      10,
+                      1
+                    ],
+                    [
+                      10,
+                      3
+                    ],
+                    [
+                      7,
+                      3
+                    ],
+                    [
+                      7,
+                      1
+                    ]
+                  ]
+                ]
+              },
+              "element_ids": [
+                "ROUTE-A"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "geometry_kind": "polygon",
+            "repaired": false
+          },
+          "explanation": "Element ROUTE-A (polygon) geometry is valid.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        },
+        {
+          "finding_id": "9a26c52e-3f38-52c8-abd4-12ab0db8c80e",
+          "finding_key": "GEOMETRY_VALIDATION:ROUTE-B:VALID",
+          "rule_id": "R02",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "ROUTE-B"
+          ],
+          "measured_value": 8.0,
+          "required_value": 0.01,
+          "unit": "m2",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "element_geometry",
+              "geometry": {
+                "kind": "polygon",
+                "coordinates": [
+                  [
+                    [
+                      11,
+                      1
+                    ],
+                    [
+                      15,
+                      1
+                    ],
+                    [
+                      15,
+                      3
+                    ],
+                    [
+                      11,
+                      3
+                    ],
+                    [
+                      11,
+                      1
+                    ]
+                  ]
+                ]
+              },
+              "element_ids": [
+                "ROUTE-B"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "geometry_kind": "polygon",
+            "repaired": false
+          },
+          "explanation": "Element ROUTE-B (polygon) geometry is valid.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        },
+        {
+          "finding_id": "ca230fe5-e8a9-58f5-b92f-00dbb3566e30",
+          "finding_key": "GEOMETRY_VALIDATION:FURN-012:VALID",
+          "rule_id": "R02",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "FURN-012"
+          ],
+          "measured_value": 2.4,
+          "required_value": 0.01,
+          "unit": "m2",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "element_geometry",
+              "geometry": {
+                "kind": "polygon",
+                "coordinates": [
+                  [
+                    [
+                      8,
+                      1.2
+                    ],
+                    [
+                      9.5,
+                      1.2
+                    ],
+                    [
+                      9.5,
+                      2.8
+                    ],
+                    [
+                      8,
+                      2.8
+                    ],
+                    [
+                      8,
+                      1.2
+                    ]
+                  ]
+                ]
+              },
+              "element_ids": [
+                "FURN-012"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "geometry_kind": "polygon",
+            "repaired": false
+          },
+          "explanation": "Element FURN-012 (polygon) geometry is valid.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        }
+      ],
+      "subject_results": [
+        {
+          "subject_id": "ROOM-A",
+          "status": "PASS",
+          "finding_keys": [
+            "GEOMETRY_VALIDATION:ROOM-A:VALID"
+          ]
+        },
+        {
+          "subject_id": "CORR-A",
+          "status": "PASS",
+          "finding_keys": [
+            "GEOMETRY_VALIDATION:CORR-A:VALID"
+          ]
+        },
+        {
+          "subject_id": "ROOM-B",
+          "status": "PASS",
+          "finding_keys": [
+            "GEOMETRY_VALIDATION:ROOM-B:VALID"
+          ]
+        },
+        {
+          "subject_id": "DOOR-A",
+          "status": "PASS",
+          "finding_keys": [
+            "GEOMETRY_VALIDATION:DOOR-A:VALID"
+          ]
+        },
+        {
+          "subject_id": "DOOR-B",
+          "status": "PASS",
+          "finding_keys": [
+            "GEOMETRY_VALIDATION:DOOR-B:VALID"
+          ]
+        },
+        {
+          "subject_id": "EXIT-A",
+          "status": "PASS",
+          "finding_keys": [
+            "GEOMETRY_VALIDATION:EXIT-A:VALID"
+          ]
+        },
+        {
+          "subject_id": "ROUTE-A",
+          "status": "PASS",
+          "finding_keys": [
+            "GEOMETRY_VALIDATION:ROUTE-A:VALID"
+          ]
+        },
+        {
+          "subject_id": "ROUTE-B",
+          "status": "PASS",
+          "finding_keys": [
+            "GEOMETRY_VALIDATION:ROUTE-B:VALID"
+          ]
+        },
+        {
+          "subject_id": "FURN-012",
+          "status": "PASS",
+          "finding_keys": [
+            "GEOMETRY_VALIDATION:FURN-012:VALID"
+          ]
+        }
+      ]
+    },
+    {
+      "rule_id": "R03",
+      "status": "PASS",
+      "not_evaluated_reason": null,
+      "findings": [
+        {
+          "finding_id": "9ff063c7-c40e-575e-b308-547bb8360eab",
+          "finding_key": "EXIT_REACHABILITY:ROOM-A",
+          "rule_id": "EXIT_REACHABILITY",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "ROOM-A",
+            "EXIT-A"
+          ],
+          "measured_value": null,
+          "required_value": null,
+          "unit": "m",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "room_geometry",
+              "geometry": {
+                "kind": "polygon",
+                "coordinates": [
+                  [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      4,
+                      0
+                    ],
+                    [
+                      4,
+                      4
+                    ],
+                    [
+                      0,
+                      4
+                    ],
+                    [
+                      0,
+                      0
+                    ]
+                  ]
+                ]
+              },
+              "element_ids": [
+                "ROOM-A"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "reachable": true,
+            "exit_count": 1
+          },
+          "explanation": "Room has a connected path to an exit.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        },
+        {
+          "finding_id": "b0ae6df6-0ac5-51c8-b647-9b38115fa8ec",
+          "finding_key": "EXIT_REACHABILITY:ROOM-B",
+          "rule_id": "EXIT_REACHABILITY",
+          "status": "PASS",
+          "severity": "info",
+          "affected_elements": [
+            "ROOM-B",
+            "EXIT-A"
+          ],
+          "measured_value": null,
+          "required_value": null,
+          "unit": "m",
+          "pinch_point": null,
+          "evidence_geometry": [
+            {
+              "role": "room_geometry",
+              "geometry": {
+                "kind": "polygon",
+                "coordinates": [
+                  [
+                    [
+                      10,
+                      0
+                    ],
+                    [
+                      18,
+                      0
+                    ],
+                    [
+                      18,
+                      4
+                    ],
+                    [
+                      10,
+                      4
+                    ],
+                    [
+                      10,
+                      0
+                    ]
+                  ]
+                ]
+              },
+              "element_ids": [
+                "ROOM-B"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "reachable": true,
+            "exit_count": 1
+          },
+          "explanation": "Room has a connected path to an exit.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        }
+      ],
+      "subject_results": [
+        {
+          "subject_id": "ROOM-A",
+          "status": "PASS",
+          "finding_keys": [
+            "EXIT_REACHABILITY:ROOM-A"
+          ]
+        },
+        {
+          "subject_id": "ROOM-B",
+          "status": "PASS",
+          "finding_keys": [
+            "EXIT_REACHABILITY:ROOM-B"
+          ]
+        }
+      ]
+    },
+    {
+      "rule_id": "R04",
+      "status": "FAIL",
+      "not_evaluated_reason": null,
+      "findings": [
+        {
+          "finding_id": "66b095a8-8ea3-55e6-ad7d-1dcc7f7b3191",
+          "finding_key": "CORRIDOR_CLEARANCE:CORR-A",
+          "rule_id": "CORRIDOR_CLEARANCE",
+          "status": "FAIL",
+          "severity": "critical",
+          "affected_elements": [
+            "CORR-A",
+            "FURN-012"
+          ],
+          "measured_value": 0.20000000000000018,
+          "required_value": 1.2,
+          "unit": "m",
+          "pinch_point": [
+            8.15,
+            2.0
+          ],
+          "evidence_geometry": [
+            {
+              "role": "pinch_point",
+              "geometry": {
+                "kind": "point",
+                "coordinates": [
+                  8.15,
+                  2.0
+                ]
+              },
+              "element_ids": [
+                "CORR-A",
+                "FURN-012"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "min_width_m": 0.2,
+            "required_width_m": 1.2,
+            "critical_width_m": 0.9
+          },
+          "explanation": "Minimum sampled navigable corridor width is 0.200 m; required 1.200 m.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        }
+      ],
+      "subject_results": [
+        {
+          "subject_id": "CORR-A",
+          "status": "FAIL",
+          "finding_keys": [
+            "CORRIDOR_CLEARANCE:CORR-A"
+          ]
+        }
+      ]
+    },
+    {
+      "rule_id": "R07",
+      "status": "FAIL",
+      "not_evaluated_reason": null,
+      "findings": [
+        {
+          "finding_id": "5a9a20a8-48ab-51f3-8812-9fa84613f402",
+          "finding_key": "EXIT_OBSTRUCTION:ROUTE-A:FURN-012",
+          "rule_id": "EXIT_OBSTRUCTION",
+          "status": "FAIL",
+          "severity": "critical",
+          "affected_elements": [
+            "ROUTE-A",
+            "FURN-012"
+          ],
+          "measured_value": 0.0,
+          "required_value": 0.0,
+          "unit": "m",
+          "pinch_point": [
+            8.75,
+            2.0
+          ],
+          "evidence_geometry": [
+            {
+              "role": "clearance_segment",
+              "geometry": {
+                "kind": "linestring",
+                "coordinates": [
+                  [
+                    8.0,
+                    1.2
+                  ],
+                  [
+                    8.0,
+                    1.2
+                  ]
+                ]
+              },
+              "element_ids": [
+                "ROUTE-A",
+                "FURN-012"
+              ]
+            }
+          ],
+          "evidence_metrics": {
+            "selected_route_id": "ROUTE-A",
+            "distance_m": 0.0,
+            "buffer_m": 0.0
+          },
+          "explanation": "Obstacle is 0.000 m from exit_route ROUTE-A; required clearance is greater than 0.000 m.",
+          "layout_version_id": "fixture-scn10-regression-b"
+        }
+      ],
+      "subject_results": [
+        {
+          "subject_id": "ROUTE-A:FURN-012",
+          "status": "FAIL",
+          "finding_keys": [
+            "EXIT_OBSTRUCTION:ROUTE-A:FURN-012"
+          ]
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "finding_id": "3286a307-1f29-5902-a39d-8cd3a44e538d",
+      "finding_key": "UNITS_VALIDATION:PLAN_EXTENT",
+      "rule_id": "R01",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [],
+      "measured_value": 18.0,
+      "required_value": 100.0,
+      "unit": "m",
+      "pinch_point": null,
+      "evidence_geometry": [],
+      "evidence_metrics": {
+        "source_units": "m",
+        "unit_resolution_status": "DECLARED",
+        "scale_factor_to_m": 1.0,
+        "plan_extent_m": 18.0
+      },
+      "explanation": "Source units 'm' (DECLARED) and plan extent 18.000 m are valid.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "6cc8dac8-e0b7-5199-83c7-375c081548a3",
+      "finding_key": "GEOMETRY_VALIDATION:ROOM-A:VALID",
+      "rule_id": "R02",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "ROOM-A"
+      ],
+      "measured_value": 16.0,
+      "required_value": 0.01,
+      "unit": "m2",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "element_geometry",
+          "geometry": {
+            "kind": "polygon",
+            "coordinates": [
+              [
+                [
+                  0,
+                  0
+                ],
+                [
+                  4,
+                  0
+                ],
+                [
+                  4,
+                  4
+                ],
+                [
+                  0,
+                  4
+                ],
+                [
+                  0,
+                  0
+                ]
+              ]
+            ]
+          },
+          "element_ids": [
+            "ROOM-A"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "geometry_kind": "polygon",
+        "repaired": false
+      },
+      "explanation": "Element ROOM-A (polygon) geometry is valid.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "c95ee2c0-dd8e-5b05-8e20-d13a2ce6eb6d",
+      "finding_key": "GEOMETRY_VALIDATION:CORR-A:VALID",
+      "rule_id": "R02",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "CORR-A"
+      ],
+      "measured_value": 12.0,
+      "required_value": 0.01,
+      "unit": "m2",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "element_geometry",
+          "geometry": {
+            "kind": "polygon",
+            "coordinates": [
+              [
+                [
+                  4,
+                  1
+                ],
+                [
+                  10,
+                  1
+                ],
+                [
+                  10,
+                  3
+                ],
+                [
+                  4,
+                  3
+                ],
+                [
+                  4,
+                  1
+                ]
+              ]
+            ]
+          },
+          "element_ids": [
+            "CORR-A"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "geometry_kind": "polygon",
+        "repaired": false
+      },
+      "explanation": "Element CORR-A (polygon) geometry is valid.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "1ad3b5d6-42c4-5692-ba59-b257ebc92b6b",
+      "finding_key": "GEOMETRY_VALIDATION:ROOM-B:VALID",
+      "rule_id": "R02",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "ROOM-B"
+      ],
+      "measured_value": 32.0,
+      "required_value": 0.01,
+      "unit": "m2",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "element_geometry",
+          "geometry": {
+            "kind": "polygon",
+            "coordinates": [
+              [
+                [
+                  10,
+                  0
+                ],
+                [
+                  18,
+                  0
+                ],
+                [
+                  18,
+                  4
+                ],
+                [
+                  10,
+                  4
+                ],
+                [
+                  10,
+                  0
+                ]
+              ]
+            ]
+          },
+          "element_ids": [
+            "ROOM-B"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "geometry_kind": "polygon",
+        "repaired": false
+      },
+      "explanation": "Element ROOM-B (polygon) geometry is valid.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "327d16f0-d0e4-545e-a9f7-b52416ae8a70",
+      "finding_key": "GEOMETRY_VALIDATION:DOOR-A:VALID",
+      "rule_id": "R02",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "DOOR-A"
+      ],
+      "measured_value": 1.0,
+      "required_value": 0.0,
+      "unit": "m",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "element_geometry",
+          "geometry": {
+            "kind": "linestring",
+            "coordinates": [
+              [
+                4,
+                1.5
+              ],
+              [
+                4,
+                2.5
+              ]
+            ]
+          },
+          "element_ids": [
+            "DOOR-A"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "geometry_kind": "linestring",
+        "repaired": false
+      },
+      "explanation": "Element DOOR-A (linestring) geometry is valid.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "eb955cf9-82df-5aa5-a3a1-8f733097489e",
+      "finding_key": "GEOMETRY_VALIDATION:DOOR-B:VALID",
+      "rule_id": "R02",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "DOOR-B"
+      ],
+      "measured_value": 1.0,
+      "required_value": 0.0,
+      "unit": "m",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "element_geometry",
+          "geometry": {
+            "kind": "linestring",
+            "coordinates": [
+              [
+                10,
+                1.5
+              ],
+              [
+                10,
+                2.5
+              ]
+            ]
+          },
+          "element_ids": [
+            "DOOR-B"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "geometry_kind": "linestring",
+        "repaired": false
+      },
+      "explanation": "Element DOOR-B (linestring) geometry is valid.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "e44e1cf4-1c19-5629-8c40-4479b442bb7c",
+      "finding_key": "GEOMETRY_VALIDATION:EXIT-A:VALID",
+      "rule_id": "R02",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "EXIT-A"
+      ],
+      "measured_value": 0.0,
+      "required_value": 0.0,
+      "unit": "m",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "element_geometry",
+          "geometry": {
+            "kind": "point",
+            "coordinates": [
+              10,
+              2
+            ]
+          },
+          "element_ids": [
+            "EXIT-A"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "geometry_kind": "point",
+        "repaired": false
+      },
+      "explanation": "Element EXIT-A (point) geometry is valid.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "41da36f5-cfd5-5ad9-86f4-e37c56cab76d",
+      "finding_key": "GEOMETRY_VALIDATION:ROUTE-A:VALID",
+      "rule_id": "R02",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "ROUTE-A"
+      ],
+      "measured_value": 6.0,
+      "required_value": 0.01,
+      "unit": "m2",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "element_geometry",
+          "geometry": {
+            "kind": "polygon",
+            "coordinates": [
+              [
+                [
+                  7,
+                  1
+                ],
+                [
+                  10,
+                  1
+                ],
+                [
+                  10,
+                  3
+                ],
+                [
+                  7,
+                  3
+                ],
+                [
+                  7,
+                  1
+                ]
+              ]
+            ]
+          },
+          "element_ids": [
+            "ROUTE-A"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "geometry_kind": "polygon",
+        "repaired": false
+      },
+      "explanation": "Element ROUTE-A (polygon) geometry is valid.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "9a26c52e-3f38-52c8-abd4-12ab0db8c80e",
+      "finding_key": "GEOMETRY_VALIDATION:ROUTE-B:VALID",
+      "rule_id": "R02",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "ROUTE-B"
+      ],
+      "measured_value": 8.0,
+      "required_value": 0.01,
+      "unit": "m2",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "element_geometry",
+          "geometry": {
+            "kind": "polygon",
+            "coordinates": [
+              [
+                [
+                  11,
+                  1
+                ],
+                [
+                  15,
+                  1
+                ],
+                [
+                  15,
+                  3
+                ],
+                [
+                  11,
+                  3
+                ],
+                [
+                  11,
+                  1
+                ]
+              ]
+            ]
+          },
+          "element_ids": [
+            "ROUTE-B"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "geometry_kind": "polygon",
+        "repaired": false
+      },
+      "explanation": "Element ROUTE-B (polygon) geometry is valid.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "ca230fe5-e8a9-58f5-b92f-00dbb3566e30",
+      "finding_key": "GEOMETRY_VALIDATION:FURN-012:VALID",
+      "rule_id": "R02",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "FURN-012"
+      ],
+      "measured_value": 2.4,
+      "required_value": 0.01,
+      "unit": "m2",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "element_geometry",
+          "geometry": {
+            "kind": "polygon",
+            "coordinates": [
+              [
+                [
+                  8,
+                  1.2
+                ],
+                [
+                  9.5,
+                  1.2
+                ],
+                [
+                  9.5,
+                  2.8
+                ],
+                [
+                  8,
+                  2.8
+                ],
+                [
+                  8,
+                  1.2
+                ]
+              ]
+            ]
+          },
+          "element_ids": [
+            "FURN-012"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "geometry_kind": "polygon",
+        "repaired": false
+      },
+      "explanation": "Element FURN-012 (polygon) geometry is valid.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "9ff063c7-c40e-575e-b308-547bb8360eab",
+      "finding_key": "EXIT_REACHABILITY:ROOM-A",
+      "rule_id": "EXIT_REACHABILITY",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "ROOM-A",
+        "EXIT-A"
+      ],
+      "measured_value": null,
+      "required_value": null,
+      "unit": "m",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "room_geometry",
+          "geometry": {
+            "kind": "polygon",
+            "coordinates": [
+              [
+                [
+                  0,
+                  0
+                ],
+                [
+                  4,
+                  0
+                ],
+                [
+                  4,
+                  4
+                ],
+                [
+                  0,
+                  4
+                ],
+                [
+                  0,
+                  0
+                ]
+              ]
+            ]
+          },
+          "element_ids": [
+            "ROOM-A"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "reachable": true,
+        "exit_count": 1
+      },
+      "explanation": "Room has a connected path to an exit.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "b0ae6df6-0ac5-51c8-b647-9b38115fa8ec",
+      "finding_key": "EXIT_REACHABILITY:ROOM-B",
+      "rule_id": "EXIT_REACHABILITY",
+      "status": "PASS",
+      "severity": "info",
+      "affected_elements": [
+        "ROOM-B",
+        "EXIT-A"
+      ],
+      "measured_value": null,
+      "required_value": null,
+      "unit": "m",
+      "pinch_point": null,
+      "evidence_geometry": [
+        {
+          "role": "room_geometry",
+          "geometry": {
+            "kind": "polygon",
+            "coordinates": [
+              [
+                [
+                  10,
+                  0
+                ],
+                [
+                  18,
+                  0
+                ],
+                [
+                  18,
+                  4
+                ],
+                [
+                  10,
+                  4
+                ],
+                [
+                  10,
+                  0
+                ]
+              ]
+            ]
+          },
+          "element_ids": [
+            "ROOM-B"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "reachable": true,
+        "exit_count": 1
+      },
+      "explanation": "Room has a connected path to an exit.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "66b095a8-8ea3-55e6-ad7d-1dcc7f7b3191",
+      "finding_key": "CORRIDOR_CLEARANCE:CORR-A",
+      "rule_id": "CORRIDOR_CLEARANCE",
+      "status": "FAIL",
+      "severity": "critical",
+      "affected_elements": [
+        "CORR-A",
+        "FURN-012"
+      ],
+      "measured_value": 0.20000000000000018,
+      "required_value": 1.2,
+      "unit": "m",
+      "pinch_point": [
+        8.15,
+        2.0
+      ],
+      "evidence_geometry": [
+        {
+          "role": "pinch_point",
+          "geometry": {
+            "kind": "point",
+            "coordinates": [
+              8.15,
+              2.0
+            ]
+          },
+          "element_ids": [
+            "CORR-A",
+            "FURN-012"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "min_width_m": 0.2,
+        "required_width_m": 1.2,
+        "critical_width_m": 0.9
+      },
+      "explanation": "Minimum sampled navigable corridor width is 0.200 m; required 1.200 m.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    },
+    {
+      "finding_id": "5a9a20a8-48ab-51f3-8812-9fa84613f402",
+      "finding_key": "EXIT_OBSTRUCTION:ROUTE-A:FURN-012",
+      "rule_id": "EXIT_OBSTRUCTION",
+      "status": "FAIL",
+      "severity": "critical",
+      "affected_elements": [
+        "ROUTE-A",
+        "FURN-012"
+      ],
+      "measured_value": 0.0,
+      "required_value": 0.0,
+      "unit": "m",
+      "pinch_point": [
+        8.75,
+        2.0
+      ],
+      "evidence_geometry": [
+        {
+          "role": "clearance_segment",
+          "geometry": {
+            "kind": "linestring",
+            "coordinates": [
+              [
+                8.0,
+                1.2
+              ],
+              [
+                8.0,
+                1.2
+              ]
+            ]
+          },
+          "element_ids": [
+            "ROUTE-A",
+            "FURN-012"
+          ]
+        }
+      ],
+      "evidence_metrics": {
+        "selected_route_id": "ROUTE-A",
+        "distance_m": 0.0,
+        "buffer_m": 0.0
+      },
+      "explanation": "Obstacle is 0.000 m from exit_route ROUTE-A; required clearance is greater than 0.000 m.",
+      "layout_version_id": "fixture-scn10-regression-b"
+    }
+  ],
+  "warnings": []
+}

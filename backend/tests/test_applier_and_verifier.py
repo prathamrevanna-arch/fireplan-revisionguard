@@ -12,7 +12,9 @@ from backend.app.engine.verifier import (
     verify_proposal,
 )
 from backend.app.models.layout import (
+    GeometrySpec,
     LayoutDocument,
+    LayoutElement,
     RuleFinding,
     RuleFindingStatus,
 )
@@ -251,6 +253,39 @@ def test_applier_rejects_geometry_validation_failure_out_of_bounds():
     assert out_of_bounds.valid is False
     assert out_of_bounds.working_copy is None
     assert "outside the declared layout bounds" in (out_of_bounds.error or "")
+
+
+def test_applier_rejects_candidate_not_contained_by_one_room_or_corridor():
+    layout = _load_c03_vb()
+    outside_rooms = apply_proposal(
+        layout,
+        {"action": "move_element", "element_id": "FURN-012", "dx": -3.0, "dy": -1.0},
+    )
+
+    assert outside_rooms.valid is False
+    assert outside_rooms.working_copy is None
+    assert "exactly one room or corridor" in (outside_rooms.error or "")
+
+
+def test_applier_rejects_candidate_overlapping_a_wall():
+    layout = _load_c03_vb()
+    layout.elements.append(
+        LayoutElement(
+            id="WALL-TEST",
+            type="wall",
+            geometry=GeometrySpec(
+                kind="linestring", coordinates=[[11.5, 0.0], [11.5, 4.0]]
+            ),
+        )
+    )
+    moved_into_wall = apply_proposal(
+        layout,
+        {"action": "move_element", "element_id": "FURN-012", "dx": 3.0, "dy": 0.0},
+    )
+
+    assert moved_into_wall.valid is False
+    assert moved_into_wall.working_copy is None
+    assert "WALL-TEST" in (moved_into_wall.error or "")
 
 
 # --- Verifier tests ---

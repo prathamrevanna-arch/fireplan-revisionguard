@@ -19,7 +19,7 @@ def init_db():
         db.executescript("""
         CREATE TABLE IF NOT EXISTS projects(project_id TEXT PRIMARY KEY,name TEXT NOT NULL,rule_config_json TEXT NOT NULL,profile_version_id TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS layout_versions(layout_version_id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(project_id),version_label TEXT NOT NULL CHECK(version_label IN ('A','B')),layout_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-        CREATE TABLE IF NOT EXISTS revision_diffs(diff_id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(project_id),layout_a_version_id TEXT NOT NULL REFERENCES layout_versions(layout_version_id),layout_b_version_id TEXT NOT NULL REFERENCES layout_versions(layout_version_id),diff_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS revision_diffs(diff_id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(project_id),layout_a_version_id TEXT NOT NULL REFERENCES layout_versions(layout_version_id),layout_b_version_id TEXT NOT NULL REFERENCES layout_versions(layout_version_id),diff_json TEXT NOT NULL,impact_trace_json TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS rule_findings(finding_id TEXT PRIMARY KEY,finding_key TEXT NOT NULL,project_id TEXT NOT NULL REFERENCES projects(project_id),layout_version_id TEXT NOT NULL REFERENCES layout_versions(layout_version_id),run_id TEXT,finding_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS proposals(proposal_id TEXT PRIMARY KEY,finding_id TEXT NOT NULL REFERENCES rule_findings(finding_id),proposal_json TEXT NOT NULL,iteration INTEGER,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS verifications(verification_id TEXT PRIMARY KEY,proposal_id TEXT NOT NULL REFERENCES proposals(proposal_id),verification_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
@@ -44,6 +44,13 @@ def init_db():
         }
         if "iteration" not in proposal_columns:
             db.execute("ALTER TABLE proposals ADD COLUMN iteration INTEGER")
+        revision_diff_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(revision_diffs)")
+        }
+        if "impact_trace_json" not in revision_diff_columns:
+            db.execute(
+                "ALTER TABLE revision_diffs ADD COLUMN impact_trace_json TEXT NOT NULL DEFAULT '{}'"
+            )
 
         # Backfill attempts from older local databases, preserving the existing
         # deterministic creation/ID ordering used in reports.

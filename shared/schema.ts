@@ -177,11 +177,17 @@ export type VerificationStatus =
   | "INDETERMINATE";
 
 export interface VerificationResult {
+  verification_id: string;
   status: VerificationStatus;
   target_finding_key: string;
+  target_subject_id: string;
   before_fail_keys: string[];
   after_fail_keys: string[];
   new_fail_keys: string[];
+  before_indeterminate_keys: string[];
+  after_indeterminate_keys: string[];
+  relevant_indeterminate_keys: string[];
+  /** Compatibility alias; prefer relevant_indeterminate_keys. */
   indeterminate_keys: string[];
   working_copy_version_id: string | null;
   summary: string;
@@ -261,6 +267,7 @@ export interface AgnesRunResponse {
   usage: Record<string, number>;
   cost_status: string | null;
   stop_reason: string | null;
+  seeded_demo?: boolean;
 }
 
 export type ApprovalDecision = "APPROVED" | "REJECTED";
@@ -289,4 +296,16 @@ export interface RevisionDiff {
   layout_a_version_id: string;
   layout_b_version_id: string;
   changes: DiffEntry[];
+}
+
+export interface RuleImpact {
+  rule_id: string;
+  changed_element_ids: string[];
+  reasons: string[];
+}
+
+export interface RevisionImpactTrace {
+  changed_element_ids: string[];
+  potentially_affected_rules: RuleImpact[];
+  full_evaluation_note: string;
 }

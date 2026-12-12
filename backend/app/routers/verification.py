@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.app.ai.agnes_client import (
     AgnesClient,
+    AgnesProposalResponse,
     AgnesResponseError,
     AgnesTerminalError,
     AgnesTransientError,
@@ -23,7 +24,11 @@ from backend.app.db import connect
 from backend.app.engine.applier import apply_proposal
 from backend.app.engine.profiles import get_demo_profile
 from backend.app.engine.rules import assess_layout
-from backend.app.engine.verifier import evaluate_verification
+from backend.app.engine.scenarios import get_demo_scenario
+from backend.app.engine.verifier import (
+    evaluate_assessment_verification,
+    preserve_r07_target_pair,
+)
 from backend.app.models.layout import (
     AssessmentResult,
     LayoutDocument,
@@ -42,6 +47,7 @@ class AgnesRunRequest(BaseModel):
     target_finding_key: str = Field(min_length=1)
     objective: str = Field(min_length=1)
     profile_version_id: str = Field(min_length=1)
+    demo_seed: Literal["scn-10-regression"] | None = None
 
     @field_validator("objective")
     @classmethod
@@ -94,6 +100,7 @@ class AgnesRunResponse(BaseModel):
     usage: dict[str, int] = Field(default_factory=dict)
     cost_status: str | None = None
     stop_reason: str | None = None
+    seeded_demo: bool = False
 
 
 class ApprovalCreate(BaseModel):
@@ -115,6 +122,30 @@ class ApprovalRecord(BaseModel):
 
 def get_agnes_client() -> AgnesClient:
     return AgnesClient()
+
+
+def _matches_seeded_scenario(layout: LayoutDocument, scenario_layout: LayoutDocument) -> bool:
+    """Require the curated plan's actual geometry before allowing its seeded action."""
+    if (
+        layout.units != scenario_layout.units
+        or layout.source_units != scenario_layout.source_units
+        or layout.unit_resolution_status != scenario_layout.unit_resolution_status
+        or layout.transform != scenario_layout.transform
+        or layout.bounds != scenario_layout.bounds
+    ):
+        return False
+
+    def elements_by_id(source: LayoutDocument) -> dict[str, dict[str, Any]]:
+        return {
+            element.id: {
+                "type": element.type,
+                "geometry": element.geometry.model_dump(mode="json"),
+                "properties": element.properties.model_dump(mode="json", exclude_none=True),
+            }
+            for element in source.elements
+        }
+
+    return elements_by_id(layout) == elements_by_id(scenario_layout)
 
 
 def _persist_attempt(
@@ -229,6 +260,18 @@ def run_agnes_cycle(
 
     run_id = str(uuid.uuid4())
     layout = LayoutDocument.model_validate_json(layout_row["layout_json"])
+    if payload.demo_seed is not None:
+        scenario = get_demo_scenario(payload.demo_seed)
+        if scenario is None or not _matches_seeded_scenario(layout, scenario.layout_b):
+            raise HTTPException(
+                422,
+                "The curated regression example can only run on its unchanged sample plan.",
+            )
+        if payload.target_finding_key != "CORRIDOR_CLEARANCE:CORR-A":
+            raise HTTPException(
+                422,
+                "The curated regression example targets Corridor A's clearance finding.",
+            )
     before_assessment = assess_layout(layout, profile)
 
     if before_assessment.outcome == "INVALID_INPUT_BLOCKED":
@@ -238,6 +281,7 @@ def run_agnes_cycle(
             objective=payload.objective,
             result=None,
             attempts=[],
+            seeded_demo=payload.demo_seed is not None,
             stop_reason="INVALID_INPUT_BLOCKED: source plan failed unit or geometry validation and requires reviewer input.",
         )
         with connect() as db:
@@ -269,6 +313,8 @@ def run_agnes_cycle(
         raise HTTPException(
             422, f"Target finding '{payload.target_finding_key}' not found in assessment."
         )
+    if target_finding.status != "FAIL":
+        raise HTTPException(422, "Only a currently failing finding can be sent for a fix proposal.")
 
     with connect() as db:
         existing = db.execute(
@@ -293,6 +339,7 @@ def run_agnes_cycle(
             run_id=run_id,
             profile_version_id=profile.profile_version_id,
             objective=payload.objective,
+            seeded_demo=payload.demo_seed is not None,
         )
         db.execute(
             """
@@ -321,13 +368,17 @@ def run_agnes_cycle(
                 result=None,
                 attempts=[],
                 stop_reason="INDETERMINATE_TARGET: target finding is indeterminate and requires reviewer input.",
+                seeded_demo=payload.demo_seed is not None,
             )
         )
 
     attempts: list[AgnesRunAttempt] = []
     prior_attempts: list[PriorAttempt] = []
     best_result: VerifyResponse | None = None
-    best_rank = 0
+    best_rank = -1
+    best_layout = layout
+    best_assessment = before_assessment
+    best_target_finding = target_finding
     total_transport_retries = 0
     total_usage: dict[str, int] = {}
     last_model: str | None = None
@@ -338,18 +389,35 @@ def run_agnes_cycle(
 
     for attempt_num in range(1, MAX_VERIFICATION_ITERATIONS + 1):
         context = build_proposal_context(
-            layout=layout,
-            finding=target_finding,
+            layout=best_layout,
+            finding=best_target_finding,
             rule_config=profile.rule_config,
             prior_attempts=prior_attempts,
             objective=payload.objective,
         )
         try:
-            agnes_resp = agnes_client.propose_fix(
-                context,
-                rejected_proposal=rejected_proposal,
-                validation_feedback=validation_feedback,
-            )
+            if payload.demo_seed == "scn-10-regression":
+                agnes_resp = AgnesProposalResponse(
+                    proposal=ProposalAction(
+                        action="move_element",
+                        element_id="FURN-012",
+                        dx=4.0,
+                        dy=0.0,
+                        reason=(
+                            "Curated demonstration move: clear Corridor A. "
+                            "The full verification is expected to catch the new Route B obstruction."
+                        ),
+                    ),
+                    model="curated-regression-fixture",
+                    cost_status="not_applicable",
+                    estimated_cost_usd=None,
+                )
+            else:
+                agnes_resp = agnes_client.propose_fix(
+                    context,
+                    rejected_proposal=rejected_proposal,
+                    validation_feedback=validation_feedback,
+                )
         except AgnesResponseError as exc:
             retries_used = getattr(exc, "transient_retries", 0)
             total_transport_retries += retries_used
@@ -396,6 +464,7 @@ def run_agnes_cycle(
                     usage=total_usage,
                     cost_status=last_cost_status,
                     stop_reason=err_msg,
+                    seeded_demo=payload.demo_seed is not None,
                 )
             )
             if isinstance(exc, AgnesTerminalError):
@@ -436,7 +505,34 @@ def run_agnes_cycle(
             stop_reason = manual_reason
             break
 
-        apply_result = apply_proposal(layout, proposal)
+        if proposal.action == "remove_element" and not any(
+            attempt.proposal is not None
+            and attempt.proposal.action in {"move_element", "rotate_element"}
+            for attempt in attempts
+        ):
+            reason = (
+                "Removal is a last resort. A move or rotation must be tried first; "
+                "if neither can work, provide the specific geometric reason."
+            )
+            invalid_remove_attempt = AgnesRunAttempt(
+                attempt_number=attempt_num,
+                status="INVALID_PROPOSAL",
+                proposal=proposal,
+                feedback=reason,
+                transport_retries=agnes_resp.transient_retries,
+                after_assessment=None,
+                verification=None,
+            )
+            attempts.append(invalid_remove_attempt)
+            _persist_attempt(
+                run_id=run_id, attempt=invalid_remove_attempt, proposal_id=proposal_id
+            )
+            rejected_proposal = proposal
+            validation_feedback = reason
+            stop_reason = f"INVALID_PROPOSAL: {reason}"
+            continue
+
+        apply_result = apply_proposal(best_layout, proposal)
         if not apply_result.valid or apply_result.working_copy is None:
             reason = apply_result.error or "Proposal failed validation."
             invalid_apply_attempt = AgnesRunAttempt(
@@ -458,20 +554,30 @@ def run_agnes_cycle(
             continue
 
         after_assessment = assess_layout(apply_result.working_copy, profile)
-        verification = evaluate_verification(
-            target_finding_key=target_finding.finding_key,
-            before_findings=before_assessment.findings,
-            after_findings=after_assessment.findings,
+        attempt_before_assessment = best_assessment
+        after_assessment = preserve_r07_target_pair(
+            target_finding_key=best_target_finding.finding_key,
+            after_layout=apply_result.working_copy,
+            before_assessment=attempt_before_assessment,
+            after_assessment=after_assessment,
+            profile=profile,
+        )
+        verification = evaluate_assessment_verification(
+            target_finding_key=best_target_finding.finding_key,
+            before_assessment=attempt_before_assessment,
+            after_assessment=after_assessment,
             working_copy_version_id=apply_result.working_copy.layout_version_id,
         )
-        verification_id = str(uuid.uuid4())
+        # VerificationResult owns the identifier used by the approval route and
+        # the persisted verification row.
+        verification_id = verification.verification_id
         record_payload: dict[str, Any] = {
             "profile_version_id": profile.profile_version_id,
             "verification": verification.model_dump(mode="json"),
             "working_copy": apply_result.working_copy.model_dump(mode="json"),
-            "before_findings": [f.model_dump(mode="json") for f in before_assessment.findings],
+            "before_findings": [f.model_dump(mode="json") for f in attempt_before_assessment.findings],
             "after_findings": [f.model_dump(mode="json") for f in after_assessment.findings],
-            "before_assessment": before_assessment.model_dump(mode="json"),
+            "before_assessment": attempt_before_assessment.model_dump(mode="json"),
             "after_assessment": after_assessment.model_dump(mode="json"),
         }
         with connect() as db:
@@ -489,9 +595,9 @@ def run_agnes_cycle(
             proposal=proposal,
             verification=verification,
             working_copy=apply_result.working_copy,
-            before_findings=before_assessment.findings,
+            before_findings=attempt_before_assessment.findings,
             after_findings=after_assessment.findings,
-            before_assessment=before_assessment,
+            before_assessment=attempt_before_assessment,
             after_assessment=after_assessment,
         )
         verified_attempt = AgnesRunAttempt(
@@ -523,14 +629,41 @@ def run_agnes_cycle(
             "RESOLVED": 3,
             "PARTIALLY_RESOLVED": 2,
             "UNRESOLVED": 1,
-            "INDETERMINATE": 0,
             "REGRESSION": 0,
+            "INDETERMINATE": -1,
         }.get(verification.status, 0)
-        if rank > best_rank:
-            best_rank = rank
+        if best_result is None or rank > best_rank:
+            # Keep the best checked candidate visible even if it regresses;
+            # a regressing/indeterminate candidate never becomes the retry base.
             best_result = verify_resp
+            best_rank = rank
+            if verification.status not in {"REGRESSION", "INDETERMINATE"}:
+                best_layout = apply_result.working_copy
+                best_assessment = after_assessment
+                next_target = next(
+                    (
+                        finding
+                        for finding in best_assessment.findings
+                        if finding.finding_key == payload.target_finding_key
+                        and finding.status == "FAIL"
+                    ),
+                    None,
+                )
+                if next_target is not None:
+                    best_target_finding = next_target
         if verification.status == "RESOLVED":
             stop_reason = None
+            break
+        if verification.status == "INDETERMINATE":
+            stop_reason = (
+                "INDETERMINATE: a required result needs reviewer input; automatic retries stopped."
+            )
+            break
+        if payload.demo_seed is not None:
+            stop_reason = (
+                "Curated regression example complete. This proposal was seeded for the demo, "
+                "not generated by a live Agnes response."
+            )
             break
         validation_feedback = verification.summary
         rejected_proposal = proposal
@@ -552,6 +685,7 @@ def run_agnes_cycle(
             usage=total_usage,
             cost_status=last_cost_status,
             stop_reason=stop_reason,
+            seeded_demo=payload.demo_seed is not None,
         )
     )
 
@@ -624,6 +758,16 @@ def get_project_report(project_id: str):
             """,
             (project_id,),
         ).fetchall()
+        revision_rows = db.execute(
+            """
+            SELECT diff_id, layout_a_version_id, layout_b_version_id,
+                   diff_json, impact_trace_json, created_at
+            FROM revision_diffs
+            WHERE project_id = ?
+            ORDER BY created_at ASC, diff_id ASC
+            """,
+            (project_id,),
+        ).fetchall()
         verification_rows = db.execute(
             """
             SELECT v.verification_id, v.proposal_id, v.verification_json, v.created_at
@@ -672,6 +816,25 @@ def get_project_report(project_id: str):
         "layout_a_version_id": latest_versions.get("A"),
         "layout_b_version_id": latest_versions.get("B"),
         "findings": [json.loads(r["finding_json"]) for r in finding_rows],
+        "revision_comparisons": [
+            {
+                "diff_id": r["diff_id"],
+                "layout_a_version_id": r["layout_a_version_id"],
+                "layout_b_version_id": r["layout_b_version_id"],
+                **json.loads(r["diff_json"]),
+                "impact_trace": (
+                    json.loads(r["impact_trace_json"])
+                    if r["impact_trace_json"] and r["impact_trace_json"] != "{}"
+                    else {
+                        "changed_element_ids": [],
+                        "potentially_affected_rules": [],
+                        "full_evaluation_note": "Impact details were not recorded for this earlier comparison.",
+                    }
+                ),
+                "created_at": r["created_at"],
+            }
+            for r in revision_rows
+        ],
         "proposals": [
             {
                 "proposal_id": r["proposal_id"],

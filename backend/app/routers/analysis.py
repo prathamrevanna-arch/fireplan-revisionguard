@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from backend.app.db import connect
 from backend.app.engine.diff import compare_revisions
 from backend.app.engine.geometry import GeometryValidationError
+from backend.app.engine.impact import build_revision_impact_trace
 from backend.app.engine.profiles import get_demo_profile
 from backend.app.engine.rules import (
     DEFERRED_DEMO_RULES,
@@ -31,6 +32,7 @@ _CANONICAL_RUN_ALL_RULES = run_all_rules
 class CompareRequest(BaseModel):
     layout_a_version_id: str | None = Field(default=None, min_length=1)
     layout_b_version_id: str | None = Field(default=None, min_length=1)
+    profile_version_id: str | None = Field(default=None, min_length=1)
 
 
 class CheckRequest(BaseModel):
@@ -240,7 +242,7 @@ def _execute_and_persist_assessment(
 
 @router.post("/projects/{project_id}/compare")
 def compare_project(project_id: str, payload: CompareRequest | None = None):
-    _project(project_id)
+    project = _project(project_id)
     request = payload or CompareRequest()
     try:
         layout_a = _version(project_id, request.layout_a_version_id, "A")
@@ -248,19 +250,59 @@ def compare_project(project_id: str, payload: CompareRequest | None = None):
         diff = compare_revisions(layout_a, layout_b)
     except (GeometryValidationError, ValueError) as exc:
         raise HTTPException(422, f"Could not compare layouts: {exc}") from exc
+    profile_version_id = request.profile_version_id or project["profile_version_id"]
+    if not profile_version_id:
+        raise HTTPException(422, "A profile_version_id is required for a full revision review")
+    if project["profile_version_id"] and project["profile_version_id"] != profile_version_id:
+        raise HTTPException(
+            422,
+            f"Requested profile_version_id '{profile_version_id}' does not match the project's selected profile.",
+        )
+    profile = _resolve_profile(profile_version_id)
+    impact_trace = build_revision_impact_trace(layout_a, layout_b, diff, profile)
+    # The impact trace explains scope; it never skips rules. Run and persist the
+    # complete enabled assessment for the proposed/current plan.
+    assessment = _execute_and_persist_assessment(project_id, layout_b, profile)
     diff_id = str(uuid.uuid4())
     with connect() as db:
         db.execute(
-            "INSERT INTO revision_diffs VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)",
+            "INSERT INTO revision_diffs(diff_id, project_id, layout_a_version_id, layout_b_version_id, diff_json, impact_trace_json) VALUES(?,?,?,?,?,?)",
             (
                 diff_id,
                 project_id,
                 diff.layout_a_version_id,
                 diff.layout_b_version_id,
                 diff.model_dump_json(),
+                impact_trace.model_dump_json(),
             ),
         )
-    return {"diff_id": diff_id, **diff.model_dump(mode="json")}
+    return {
+        "diff_id": diff_id,
+        **diff.model_dump(mode="json"),
+        "impact_trace": impact_trace.model_dump(mode="json"),
+        "assessment": assessment,
+    }
+
+
+@router.post("/revision-comparisons")
+def compare_layout_versions(payload: CompareRequest):
+    """Canonical comparison route; project-scoped route remains for compatibility."""
+    if not payload.layout_a_version_id or not payload.layout_b_version_id:
+        raise HTTPException(422, "layout_a_version_id and layout_b_version_id are required")
+    if not payload.profile_version_id:
+        raise HTTPException(422, "profile_version_id is required for a full revision review")
+    with connect() as db:
+        rows = db.execute(
+            "SELECT layout_version_id, project_id FROM layout_versions WHERE layout_version_id IN (?, ?)",
+            (payload.layout_a_version_id, payload.layout_b_version_id),
+        ).fetchall()
+    project_ids = {row["project_id"] for row in rows}
+    if len(rows) != 2:
+        raise HTTPException(404, "One or both saved layout versions were not found")
+    if len(project_ids) != 1:
+        raise HTTPException(422, "Both layout versions must belong to the same project")
+    project_id = next(iter(project_ids))
+    return compare_project(project_id, payload)
 
 
 @router.post("/projects/{project_id}/check")

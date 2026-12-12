@@ -181,7 +181,7 @@ def test_full_server_owned_cycle_persistence_immutability_and_approval(isolated_
     client = TestClient(app)
     project_id, layout_b = _seed_project_with_c03(client)
 
-    # Attempt 1: Regression (move into DOOR-01); Attempt 2: Resolved (move into ROOM-02)
+    # Attempt 1: invalid move into DOOR-01; Attempt 2: resolved move into ROOM-02.
     seen: list[dict] = []
     app.dependency_overrides[get_agnes_client] = lambda: _mock_agnes(
         [
@@ -205,8 +205,8 @@ def test_full_server_owned_cycle_persistence_immutability_and_approval(isolated_
     assert body["stop_reason"] is None
     assert len(body["attempts"]) == 2
     assert body["attempts"][0]["attempt_number"] == 1
-    assert body["attempts"][0]["status"] == "REGRESSION"
-    assert body["attempts"][0]["after_assessment"] is not None
+    assert body["attempts"][0]["status"] == "INVALID_PROPOSAL"
+    assert body["attempts"][0]["after_assessment"] is None
     assert body["attempts"][1]["attempt_number"] == 2
     assert body["attempts"][1]["status"] == "RESOLVED"
     assert body["result"]["verification"]["status"] == "RESOLVED"
@@ -247,12 +247,13 @@ def test_full_server_owned_cycle_persistence_immutability_and_approval(isolated_
     assert run_row["objective"] == "Move cabinet clear of exit route"
     assert run_row["best_verification_id"] == ver2_id
     assert [r["attempt_number"] for r in attempt_rows] == [1, 2]
-    assert [r["status"] for r in attempt_rows] == ["REGRESSION", "RESOLVED"]
-    assert all(r["after_assessment_json"] is not None for r in attempt_rows)
+    assert [r["status"] for r in attempt_rows] == ["INVALID_PROPOSAL", "RESOLVED"]
+    assert attempt_rows[0]["after_assessment_json"] is None
+    assert attempt_rows[1]["after_assessment_json"] is not None
 
     report = client.get(f"/api/v1/projects/{project_id}/report").json()
     assert len(report["proposals"]) == 2
-    assert len(report["verifications"]) == 2
+    assert len(report["verifications"]) == 1
     assert len(report["approvals"]) == 1
     assert len(report["agnes_runs"]) == 1
 

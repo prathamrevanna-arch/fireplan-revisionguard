@@ -6,6 +6,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.app import db
 from backend.app.engine.geometry import GeometryValidationError
 from backend.app.engine.profiles import SAFEREV_DEMO_ILLUSTRATIVE_V1
 from backend.app.engine.rules import assess_layout
@@ -677,7 +678,11 @@ def test_sub_millimeter_short_spine_returns_indeterminate_with_control_and_rotat
     assert rot_half_spine.outcome == "INCOMPLETE_REVIEW"
 
 
-def test_http_rejects_malformed_or_unsupported_json_without_silent_inference() -> None:
+def test_http_rejects_malformed_or_unsupported_json_without_silent_inference(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "schema-check.sqlite3")
+    db.init_db()
     client = TestClient(app)
     created = client.post(
         "/api/v1/projects",

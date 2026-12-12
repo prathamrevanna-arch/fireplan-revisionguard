@@ -83,6 +83,21 @@ const scenarioCatalog: DemoScenario[] = [
     limitations: "Synthetic pair only; R05, R06, R08, R09, R10 and DXF import are deferred.",
     fixture_files: ["fixtures/layouts/c03_vA.json", "fixtures/layouts/c03_vB.json"],
   },
+  {
+    scenario_id: "scn-10-regression",
+    title: "Corridor fix creates an exit route issue",
+    description: "A prepared example of a fix that introduces a new issue.",
+    purpose: "Demonstrate regression checking.",
+    supported_flow: "single_plan",
+    profile_version_id: "saferev-demo-illustrative-v1",
+    enabled_rule_ids: ["R01", "R02", "R03", "R04", "R07"],
+    deferred_rule_ids: ["R05", "R06", "R08", "R09", "R10"],
+    layout_a_version_id: null,
+    layout_b_version_id: "fixture-scn10-b",
+    plan_labels: ["B"],
+    limitations: "Prepared synthetic example only.",
+    fixture_files: ["fixtures/layouts/scn10_regression_b.json"],
+  },
 ];
 
 describe("App conditional page intro", () => {
@@ -188,6 +203,23 @@ describe("App conditional page intro", () => {
       layout_a_version_id: "fixture-c03-a",
       layout_b_version_id: "fixture-c03-b",
       changes: [],
+      impact_trace: {
+        changed_element_ids: [],
+        potentially_affected_rules: [],
+        full_evaluation_note: "All enabled checks ran on the complete current plan.",
+      },
+      assessment: {
+        run_id: "run-compare-1",
+        status: "COMPLETE",
+        layout_version_id: "fixture-c03-b",
+        profile_version_id: "saferev-demo-illustrative-v1",
+        outcome: "NO_VIOLATIONS_IN_EVALUATED_CHECKS",
+        rule_evaluations: [],
+        findings: [],
+        warnings: [],
+        enabled_rule_ids: ["R01", "R02", "R03", "R04", "R07"],
+        deferred_rule_ids: ["R05", "R06", "R08", "R09", "R10"],
+      },
     });
     vi.mocked(apiClient.approveVerification).mockResolvedValue({
       approval_id: "app-1",
@@ -205,24 +237,24 @@ describe("App conditional page intro", () => {
     expect(screen.queryByRole("button", { name: /Import plans/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Import a DXF drawing/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/Inspect and import a DXF/i)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Create project/i }));
+    fireEvent.click(screen.getByRole("button", { name: /New review/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /SafeRev Demo Illustrative v1/i })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /SafeRev demonstration settings/i })).toBeInTheDocument();
     });
-    fireEvent.change(screen.getByLabelText(/Assessment profile/i), {
+    fireEvent.change(screen.getByLabelText(/Safety check settings/i), {
       target: { value: "saferev-demo-illustrative-v1" },
     });
 
     const file = new File([JSON.stringify(singlePlan)], "single.json", {
       type: "application/json",
     });
-    fireEvent.change(screen.getByLabelText(/Choose LayoutDocument/i), {
+    fireEvent.change(screen.getByLabelText(/Choose plan file/i), {
       target: { files: [file] },
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/Current plan ready \(single-v1\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Current plan ready/i)).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Create review/i }));
@@ -232,7 +264,7 @@ describe("App conditional page intro", () => {
         screen.getByText(/Inspect one floor plan, review safety checks, and evaluate suggested fixes in one place\./i)
       ).toBeInTheDocument();
     });
-    expect(screen.getByText(/Profile: SafeRev Demo Illustrative v1/i)).toBeInTheDocument();
+    expect(screen.getByText(/Current plan checked · \d+ checks completed/i)).toBeInTheDocument();
     expect(apiClient.runAnalysis).toHaveBeenCalledWith("single-v1", "saferev-demo-illustrative-v1");
     expect(apiClient.compareProject).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Inspect your plan\./i);
@@ -247,14 +279,14 @@ describe("App conditional page intro", () => {
     expect(screen.queryByRole("button", { name: /Import plans/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Import a DXF drawing/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/Inspect and import a DXF/i)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Create project/i }));
+    fireEvent.click(screen.getByRole("button", { name: /New review/i }));
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /SafeRev Demo Illustrative v1/i })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /SafeRev demonstration settings/i })).toBeInTheDocument();
     });
-    fireEvent.change(screen.getByLabelText(/Assessment profile/i), {
+    fireEvent.change(screen.getByLabelText(/Safety check settings/i), {
       target: { value: "saferev-demo-illustrative-v1" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Compare two plans/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Compare earlier and current plans" }));
 
     const fileA = new File(
       [JSON.stringify({ ...singlePlan, layout_version_id: "plan-a", version_label: "A" })],
@@ -266,10 +298,10 @@ describe("App conditional page intro", () => {
       "b.json",
       { type: "application/json" }
     );
-    fireEvent.change(screen.getByLabelText(/Choose earlier LayoutDocument/i), {
+    fireEvent.change(screen.getByLabelText(/Choose earlier plan/i), {
       target: { files: [fileA] },
     });
-    fireEvent.change(screen.getByLabelText(/Choose current LayoutDocument/i), {
+    fireEvent.change(screen.getByLabelText(/Choose current plan/i), {
       target: { files: [fileB] },
     });
 
@@ -357,11 +389,16 @@ describe("App conditional page intro", () => {
           transport_retries: 0,
           after_assessment: null,
           verification: {
+            verification_id: "ver-2",
             status: "RESOLVED",
             target_finding_key: "EXIT_OBSTRUCTION:ROUTE-01:FURN-012",
+            target_subject_id: "ROUTE-01:FURN-012",
             before_fail_keys: ["EXIT_OBSTRUCTION:ROUTE-01:FURN-012"],
             after_fail_keys: [],
             new_fail_keys: [],
+            before_indeterminate_keys: [],
+            after_indeterminate_keys: [],
+            relevant_indeterminate_keys: [],
             indeterminate_keys: [],
             working_copy_version_id: "wc-agnes-2",
             summary: "Resolved EXIT_OBSTRUCTION:ROUTE-01:FURN-012.",
@@ -382,11 +419,16 @@ describe("App conditional page intro", () => {
           reason: "Move cabinet into Room 2",
         },
         verification: {
+          verification_id: "ver-2",
           status: "RESOLVED",
           target_finding_key: "EXIT_OBSTRUCTION:ROUTE-01:FURN-012",
+          target_subject_id: "ROUTE-01:FURN-012",
           before_fail_keys: ["EXIT_OBSTRUCTION:ROUTE-01:FURN-012"],
           after_fail_keys: [],
           new_fail_keys: [],
+          before_indeterminate_keys: [],
+          after_indeterminate_keys: [],
+          relevant_indeterminate_keys: [],
           indeterminate_keys: [],
           working_copy_version_id: "wc-agnes-2",
           summary: "Resolved EXIT_OBSTRUCTION:ROUTE-01:FURN-012.",
@@ -407,21 +449,21 @@ describe("App conditional page intro", () => {
 
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /Get started/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Create project/i }));
+    fireEvent.click(screen.getByRole("button", { name: /New review/i }));
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: /SafeRev Demo Illustrative v1/i })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /SafeRev demonstration settings/i })).toBeInTheDocument();
     });
-    fireEvent.change(screen.getByLabelText(/Assessment profile/i), {
+    fireEvent.change(screen.getByLabelText(/Safety check settings/i), {
       target: { value: "saferev-demo-illustrative-v1" },
     });
     const file = new File([JSON.stringify(singlePlan)], "single.json", {
       type: "application/json",
     });
-    fireEvent.change(screen.getByLabelText(/Choose LayoutDocument/i), {
+    fireEvent.change(screen.getByLabelText(/Choose plan file/i), {
       target: { files: [file] },
     });
     await waitFor(() => {
-      expect(screen.getByText(/Current plan ready \(single-v1\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Current plan ready/i)).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole("button", { name: /Create review/i }));
 
@@ -431,7 +473,7 @@ describe("App conditional page intro", () => {
     fireEvent.change(screen.getByLabelText(/Review objective/i), {
       target: { value: "Move cabinet into Room 2" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Suggest & verify fix/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Ask Agnes and check the suggestion/i }));
 
     await waitFor(() => {
       expect(apiClient.runAgnes).toHaveBeenCalledWith({
@@ -445,7 +487,7 @@ describe("App conditional page intro", () => {
     // No separate propose or verify endpoints called; approval stays separate until clicked.
     expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringMatching(/\/propose|\/verify/));
     expect(apiClient.approveVerification).not.toHaveBeenCalled();
-    expect(screen.getByText(/Proposal attempts: 2 of 3 · Transport retries: 2/i)).toBeInTheDocument();
+    expect(screen.getByText(/Suggestions tried: 2 of 3/i)).toBeInTheDocument();
     expect(screen.getByText(/Element leaves layout bounds\./i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^Approve$/i }));
@@ -460,12 +502,12 @@ describe("App conditional page intro", () => {
 
     await waitFor(() => {
       expect(apiClient.getScenarios).toHaveBeenCalledTimes(1);
-      expect(screen.getByRole("button", { name: /Run Single-plan baseline review/i })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Run A\/B revision comparison review/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Open Check a sample plan/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Open Compare earlier and current plans/i })).toBeInTheDocument();
     });
 
     // Single-plan scenario must not call compareProject
-    fireEvent.click(screen.getByRole("button", { name: /Run Single-plan baseline review/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Open Check a sample plan/i }));
     await waitFor(() => {
       expect(apiClient.getScenario).toHaveBeenCalledWith("c03-single-plan");
       expect(apiClient.runAnalysis).toHaveBeenCalledWith(
@@ -481,19 +523,32 @@ describe("App conditional page intro", () => {
 
     // Return to scenario chooser and run A/B revision scenario
     vi.clearAllMocks();
-    fireEvent.click(screen.getByRole("button", { name: /Demo scenarios/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Sample plans/i }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Run A\/B revision comparison review/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Open Compare earlier and current plans/i })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole("button", { name: /Run A\/B revision comparison review/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Open Compare earlier and current plans/i }));
     await waitFor(() => {
       expect(apiClient.getScenario).toHaveBeenCalledWith("c03-ab-revision");
       expect(apiClient.compareProject).toHaveBeenCalledTimes(1);
-      expect(apiClient.checkProject).toHaveBeenCalledWith(
-        "proj-1",
-        expect.any(String),
-        "saferev-demo-illustrative-v1"
-      );
+      expect(apiClient.checkProject).not.toHaveBeenCalled();
+    });
+  });
+
+  it("opens the prepared regression example from inside the single-plan review", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /Get started/i }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Open Check a sample plan/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Open Check a sample plan/i }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Open the prepared example/i })).toBeInTheDocument());
+    expect(screen.getByText(/This is a prepared example, not a live Agnes suggestion/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Open the prepared example/i }));
+    await waitFor(() => {
+      expect(apiClient.getScenario).toHaveBeenLastCalledWith("scn-10-regression");
+      expect(screen.getByText("See how a move can create a new issue", { exact: true })).toBeInTheDocument();
     });
   });
 });

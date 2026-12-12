@@ -17,11 +17,16 @@ const regressionVerification: VerifyResponse = {
     reason: "Move away from route",
   },
   verification: {
+    verification_id: "ver-123",
     status: "REGRESSION",
     target_finding_key: "EXIT_OBSTRUCTION:ROUTE-01:FURN-012",
+    target_subject_id: "ROUTE-01:FURN-012",
     before_fail_keys: ["EXIT_OBSTRUCTION:ROUTE-01:FURN-012"],
     after_fail_keys: ["EXIT_REACHABILITY:ROOM-01"],
     new_fail_keys: ["EXIT_REACHABILITY:ROOM-01"],
+    before_indeterminate_keys: [],
+    after_indeterminate_keys: [],
+    relevant_indeterminate_keys: [],
     indeterminate_keys: [],
     working_copy_version_id: "wc-1",
     summary: "New failure introduced on ROOM-01.",
@@ -97,7 +102,7 @@ describe("VerificationView", () => {
     );
 
     expect(screen.getByText(/This plan still has safety issues/i)).toBeInTheDocument();
-    expect(screen.getByText(/Attempt 1 \(retries: 2\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Suggestion 1 of 3/i)).toBeInTheDocument();
 
     const approveBtn = screen.getByRole("button", { name: /Approve despite issues/i });
     expect(approveBtn).toBeDisabled();
